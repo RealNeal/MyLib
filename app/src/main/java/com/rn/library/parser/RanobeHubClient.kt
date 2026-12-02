@@ -91,7 +91,8 @@ object RanobeHubClient {
                 val ogImageMatch = Regex("""<meta[^>]*property="og:image"[^>]*content="([^"]*)"""").find(html)
 
                 val authorMatch = Regex("""<a[^>]*class="[^"]*is-author[^"]*"[^>]*>.*?<strong>(.*?)</strong>""", RegexOption.DOT_MATCHES_ALL).find(html)
-                val yearMatch = Regex("""/year/(\d+)""").find(html)
+                val yearMatch = Regex("""<a\b(?=[^>]*\b(?:book-(?:breadcrumb|kicker)-year|data-book-transition-id=["']$bookId["']))[^>]*\bhref=["']/year/(\d+)["']""", RegexOption.IGNORE_CASE).find(html)
+                    ?: Regex("""/year/(\d+)""").find(html)
 
                 val title = titleMatch?.groupValues?.get(1)?.trim().orEmpty()
                 val origTitle = origMatch?.groupValues?.get(1)?.trim().orEmpty()
@@ -111,20 +112,60 @@ object RanobeHubClient {
 
                 val genres = mutableListOf<String>()
                 val tags = mutableListOf<String>()
-                Regex("""<a[^>]*href="/genre/\d+"[^>]*>(.*?)</a>""", RegexOption.IGNORE_CASE).findAll(html).forEach { m ->
-                    val g = ParserUtils.cleanText(m.groupValues[1])
-                    if (g.isNotBlank() && !genres.contains(g)) {
-                        genres.add(g)
+
+                // 1. Видимые блоки <nav aria-label="Жанры произведения"> и <nav aria-label="Темы произведения">
+                val genresNav = Regex("""<nav[^>]*aria-label=["']Жанры[^"']*["'][^>]*>([\s\S]*?)</nav>""", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)
+                if (!genresNav.isNullOrBlank()) {
+                    Regex("""<a[^>]*href=["']/(?:genre|tag)/\d+["'][^>]*>([\s\S]*?)</a>""", RegexOption.IGNORE_CASE).findAll(genresNav).forEach { m ->
+                        val g = ParserUtils.cleanText(m.groupValues[1].replace(Regex("<[^>]+>"), ""))
+                        if (g.isNotBlank() && genres.none { it.equals(g, ignoreCase = true) }) genres.add(g)
                     }
                 }
-                Regex("""<a[^>]*href="/tag/\d+"[^>]*>(.*?)</a>""", RegexOption.IGNORE_CASE).findAll(html).forEach { m ->
-                    val t = ParserUtils.cleanText(m.groupValues[1])
-                    if (t.isNotBlank() && !tags.contains(t)) {
-                        tags.add(t)
+                Regex("""<a[^>]*href=["']/genre/\d+["'][^>]*>([\s\S]*?)</a>""", RegexOption.IGNORE_CASE).findAll(html).forEach { m ->
+                    val g = ParserUtils.cleanText(m.groupValues[1].replace(Regex("<[^>]+>"), ""))
+                    if (g.isNotBlank() && genres.none { it.equals(g, ignoreCase = true) }) genres.add(g)
+                }
+
+                val themesNav = Regex("""<nav[^>]*aria-label=["']Темы[^"']*["'][^>]*>([\s\S]*?)</nav>""", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)
+                if (!themesNav.isNullOrBlank()) {
+                    Regex("""<a[^>]*href=["']/tag/\d+["'][^>]*>([\s\S]*?)</a>""", RegexOption.IGNORE_CASE).findAll(themesNav).forEach { m ->
+                        val t = ParserUtils.cleanText(m.groupValues[1].replace(Regex("<[^>]+>"), ""))
+                        if (t.isNotBlank() && genres.none { it.equals(t, ignoreCase = true) } && tags.none { it.equals(t, ignoreCase = true) }) {
+                            tags.add(t)
+                        }
                     }
                 }
-                if (genres.isEmpty() && tags.isNotEmpty()) {
-                    genres.addAll(tags.take(3))
+
+                // 2. Жанры ("genres") и темы/особенности ("labels") из кнопки "Ещё N" в Next.js RSC payload
+                val unescapedHtml = html.replace("\\\"", "\"")
+                val rscDirectRegex = Regex("""\"bookId\"\s*:\s*$bookId\s*,\s*\"genres\"\s*:\s*\[([^\]]*)\]\s*,\s*\"labels\"\s*:\s*\[([^\]]*)\]""")
+                val rscTaxonomyRegex = Regex("""\"bookId\"\s*:\s*$bookId\b[\s\S]{0,2500}?\"genres\"\s*:\s*\[([^\]]*)\]\s*,\s*\"labels\"\s*:\s*\[([^\]]*)\]""")
+                val rscAnyTaxonomyRegex = Regex("""\"genres\"\s*:\s*(\[\s*\{\s*\"id\"\s*:\s*\d+[\s\S]*?\])\s*,\s*\"labels\"\s*:\s*(\[\s*\{\s*\"id\"\s*:\s*\d+[\s\S]*?\])""")
+                val rscMatch = rscDirectRegex.find(unescapedHtml)
+                    ?: rscTaxonomyRegex.find(unescapedHtml)
+                    ?: rscAnyTaxonomyRegex.find(unescapedHtml)
+                if (rscMatch != null) {
+                    val dialogGenresStr = rscMatch.groupValues[1]
+                    val dialogLabelsStr = rscMatch.groupValues[2]
+                    val titleRegex = Regex("""\"title\"\s*:\s*\"([^\"]+)\"""")
+                    titleRegex.findAll(dialogGenresStr).forEach { gm ->
+                        val g = ParserUtils.cleanText(gm.groupValues[1])
+                        if (g.isNotBlank() && genres.none { it.equals(g, ignoreCase = true) }) genres.add(g)
+                    }
+                    titleRegex.findAll(dialogLabelsStr).forEach { lm ->
+                        val t = ParserUtils.cleanText(lm.groupValues[1])
+                        if (t.isNotBlank() && genres.none { it.equals(t, ignoreCase = true) } && tags.none { it.equals(t, ignoreCase = true) }) {
+                            tags.add(t)
+                        }
+                    }
+                }
+
+                // Fallback: если разметка изменилась и блоки <nav> не найдены, берём видимые ссылки /tag/\d+
+                if (genres.isEmpty() && tags.isEmpty()) {
+                    Regex("""<a[^>]*href=["']/tag/\d+["'][^>]*>([\s\S]*?)</a>""", RegexOption.IGNORE_CASE).findAll(html).forEach { m ->
+                        val t = ParserUtils.cleanText(m.groupValues[1].replace(Regex("<[^>]+>"), ""))
+                        if (t.isNotBlank() && tags.none { it.equals(t, ignoreCase = true) }) tags.add(t)
+                    }
                 }
 
                 val primaryTitle = title.ifBlank { origTitle }
@@ -134,16 +175,13 @@ object RanobeHubClient {
                 }
 
                 val chapters = Regex("""id="book-tab-chapters"[^>]*>[\s\S]*?<small>(\d+)</small>""").find(html)?.groupValues?.get(1)?.toDoubleOrNull()
-                    ?: Regex("""chapters\\":(\d+)""").find(html)?.groupValues?.get(1)?.toDoubleOrNull()
-                    ?: Regex(""""chapters":\s*(\d+)""").find(html)?.groupValues?.get(1)?.toDoubleOrNull()
+                    ?: Regex("""\"chapters\"\s*:\s*(\d+)""").find(unescapedHtml)?.groupValues?.get(1)?.toDoubleOrNull()
 
-                val volumes = Regex("""volumes\\":\[([^\]]+)\]""").find(html)?.let { m ->
-                    val count = Regex("""id\\":\d+""").findAll(m.groupValues[1]).count()
-                    if (count > 0) count.toDouble() else null
-                } ?: Regex(""""volumes":\s*\[([^\]]+)\]""").find(html)?.let { m ->
-                    val count = Regex(""""id":\d+""").findAll(m.groupValues[1]).count()
-                    if (count > 0) count.toDouble() else null
-                }
+                val volumes = Regex("""aria-label=["'](\d+)\s*том""", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)?.toDoubleOrNull()
+                    ?: Regex("""\"volumes\"\s*:\s*\[([\s\S]*?)\]\}""").find(unescapedHtml)?.let { m ->
+                        val count = Regex("""\"chapterCount\"\s*:\s*\d+""").findAll(m.groupValues[1]).count()
+                        if (count > 0) count.toDouble() else null
+                    }
 
                 return@withContext Result.success(
                     ParsedWorkMetadata(

@@ -40,6 +40,7 @@ object NetworkParserManager {
         }
     }
 
+    @OptIn(coil.annotation.ExperimentalCoilApi::class)
     fun clearCache(context: Context? = null) {
         synchronized(searchCache) { searchCache.clear() }
         synchronized(detailsCache) { detailsCache.clear() }
@@ -47,7 +48,21 @@ object NetworkParserManager {
         try {
             val ctx = context ?: MyLibraryApp.instance
             if (ctx != null) {
-                coil.Coil.imageLoader(ctx).memoryCache?.clear()
+                val loader = coil.Coil.imageLoader(ctx)
+                loader.memoryCache?.clear()
+                loader.diskCache?.clear()
+            }
+        } catch (e: Exception) {}
+        try {
+            val ctx = context ?: MyLibraryApp.instance
+            if (ctx != null) {
+                android.webkit.WebView(ctx).clearCache(true)
+            }
+        } catch (e: Exception) {}
+        try {
+            val ctx = context ?: MyLibraryApp.instance
+            if (ctx != null) {
+                com.rn.library.data.WorkRepository(ctx).cleanOrphanedFiles()
             }
         } catch (e: Exception) {}
     }
@@ -73,7 +88,18 @@ object NetworkParserManager {
             }
         }
 
-        val result = performSearch(trimmed, actualSource, filter)
+        val result = performSearch(trimmed, actualSource, filter).map { list ->
+            list.map { item ->
+                if (item.targetType == com.rn.library.data.WorkType.BOOK) {
+                    item.copy(
+                        name = ParserUtils.stripAuthorFromTitle(item.name).ifBlank { item.name },
+                        russian = ParserUtils.stripAuthorFromTitle(item.russian).ifBlank { item.russian }
+                    )
+                } else {
+                    item
+                }
+            }
+        }
         if (result.isSuccess) {
             val list = result.getOrThrow()
             if (list.isNotEmpty()) {
@@ -97,7 +123,7 @@ object NetworkParserManager {
             val rawTargetId = client.extractTargetId(trimmed) ?: trimmed
             val detailRes = client.fetchDetails(rawTargetId)
             if (detailRes.isSuccess) {
-                val meta = detailRes.getOrThrow()
+                val meta = ParserUtils.stripAuthorFromBookMetadata(detailRes.getOrThrow())
                 val numericId = rawTargetId.split("/").lastOrNull()?.filter { it.isDigit() }?.toLongOrNull()
                     ?: (rawTargetId.hashCode().toLong() and 0x7FFFFFFF)
                 val endpoint = when (actualSource) {
@@ -161,7 +187,7 @@ object NetworkParserManager {
             }
         }
 
-        val res = performFetchDetails(result)
+        val res = performFetchDetails(result).map { ParserUtils.stripAuthorFromBookMetadata(it) }
         if (res.isSuccess) {
             val meta = res.getOrThrow()
             synchronized(detailsCache) {
@@ -219,29 +245,68 @@ object NetworkParserManager {
 
         val searchQueries = mutableListOf<String>()
         fun addQuery(q: String) {
-            val clean = ParserUtils.cleanText(q).trim()
+            val clean = ParserUtils.cleanText(q.take(300)).trim()
             if (isAllowedSearchQuery(clean) && !searchQueries.any { it.equals(clean, ignoreCase = true) }) {
                 searchQueries.add(clean)
             }
         }
 
-        val mainTitle = primary.title
+        fun removeBrackets(text: String): String {
+            val bounded = text.take(300)
+            val sb = StringBuilder(bounded.length)
+            var pDepth = 0
+            var bDepth = 0
+            for (ch in bounded) {
+                when (ch) {
+                    '(' -> pDepth++
+                    ')' -> if (pDepth > 0) pDepth--
+                    '[' -> bDepth++
+                    ']' -> if (bDepth > 0) bDepth--
+                    else -> {
+                        if (pDepth == 0 && bDepth == 0) sb.append(ch)
+                    }
+                }
+            }
+            return sb.toString().trim()
+        }
+
+        fun extractFirstBracketContent(text: String): String? {
+            val bounded = text.take(300)
+            val pStart = bounded.indexOf('(')
+            if (pStart != -1) {
+                val pEnd = bounded.indexOf(')', pStart + 1)
+                if (pEnd != -1) {
+                    val content = bounded.substring(pStart + 1, pEnd).trim()
+                    if (content.isNotBlank()) return content
+                }
+            }
+            val bStart = bounded.indexOf('[')
+            if (bStart != -1) {
+                val bEnd = bounded.indexOf(']', bStart + 1)
+                if (bEnd != -1) {
+                    val content = bounded.substring(bStart + 1, bEnd).trim()
+                    if (content.isNotBlank()) return content
+                }
+            }
+            return null
+        }
+
+        val mainTitle = primary.title.take(300)
         addQuery(mainTitle)
-        val withoutParens = mainTitle.replace(Regex("""\([^)]*\)|\[[^\]]*\]"""), "").trim()
+        val withoutParens = removeBrackets(mainTitle)
         if (withoutParens.isNotBlank() && withoutParens != mainTitle) {
             addQuery(withoutParens)
         }
-        val parensMatch = Regex("""\(([^)]+)\)|\[([^\]]+)\]""").find(mainTitle)
-        val inParens = (parensMatch?.groupValues?.get(1)?.ifBlank { null }
-            ?: parensMatch?.groupValues?.get(2))?.trim()
+        val inParens = extractFirstBracketContent(mainTitle)
         if (!inParens.isNullOrBlank() && inParens.length >= 3) {
             addQuery(inParens)
         }
 
         for (alt in primary.alternativeTitles) {
-            addQuery(alt)
-            val altWithoutParens = alt.replace(Regex("""\([^)]*\)|\[[^\]]*\]"""), "").trim()
-            if (altWithoutParens.isNotBlank() && altWithoutParens != alt) {
+            val safeAlt = alt.take(300)
+            addQuery(safeAlt)
+            val altWithoutParens = removeBrackets(safeAlt)
+            if (altWithoutParens.isNotBlank() && altWithoutParens != safeAlt) {
                 addQuery(altWithoutParens)
             }
         }
@@ -290,17 +355,37 @@ object NetworkParserManager {
         }.awaitAll().filterNotNull()
 
         if (matches.isEmpty()) {
-            return@withContext primary.copy(
+            val cleanedPrimary = ParserUtils.stripAuthorFromBookMetadata(primary)
+            return@withContext cleanedPrimary.copy(
                 genres = GenreTagTranslator.translateAndNormalizeChips(primary.genres, targetLang),
                 tags = GenreTagTranslator.translateAndNormalizeChips(primary.tags, targetLang)
             )
         }
 
-        fun cleanItem(s: String): String = ParserUtils.cleanText(s).trim()
+        val mergedAuthor = if (primary.author.isNullOrBlank()) {
+            matches.firstOrNull { !it.author.isNullOrBlank() }?.author?.let { ParserUtils.sanitizeAuthor(it) }
+        } else {
+            primary.author
+        }
+
+        fun cleanItem(s: String): String {
+            val cleaned = ParserUtils.cleanText(s).trim()
+            return if (primary.type == com.rn.library.data.WorkType.BOOK) {
+                ParserUtils.stripAuthorFromTitle(cleaned, mergedAuthor)
+            } else {
+                cleaned
+            }
+        }
+
+        val cleanMainTitle = if (primary.type == com.rn.library.data.WorkType.BOOK) {
+            ParserUtils.stripAuthorFromTitle(primary.title, mergedAuthor).ifBlank { ParserUtils.cleanText(primary.title) }
+        } else {
+            primary.title
+        }
 
         val mergedAltTitles = (primary.alternativeTitles + matches.flatMap { it.alternativeTitles } + matches.map { it.title })
             .map { cleanItem(it) }
-            .filter { it.isNotBlank() && !it.equals("null", ignoreCase = true) && !it.equals(primary.title, ignoreCase = true) }
+            .filter { it.isNotBlank() && !it.equals("null", ignoreCase = true) && !it.equals(cleanMainTitle, ignoreCase = true) }
             .distinctBy { it.lowercase() }
 
         val mergedGenres = GenreTagTranslator.translateAndNormalizeChips(
@@ -312,12 +397,6 @@ object NetworkParserManager {
             primary.tags + matches.flatMap { it.tags },
             targetLang
         )
-
-        val mergedAuthor = if (primary.author.isNullOrBlank()) {
-            matches.firstOrNull { !it.author.isNullOrBlank() }?.author?.let { ParserUtils.sanitizeAuthor(it) }
-        } else {
-            primary.author
-        }
 
         val mergedYear = primary.year ?: matches.firstOrNull { it.year != null }?.year
         val mergedChapters = primary.chapters ?: matches.firstOrNull { it.chapters != null }?.chapters
@@ -367,6 +446,7 @@ object NetworkParserManager {
         }.awaitAll().filterNotNull().filter { it.isNotBlank() }
 
         primary.copy(
+            title = cleanMainTitle,
             alternativeTitles = mergedAltTitles,
             genres = mergedGenres,
             tags = mergedTags,

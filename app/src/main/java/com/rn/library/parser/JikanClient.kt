@@ -4,16 +4,19 @@ import com.rn.library.data.AnimeSeason
 import com.rn.library.data.MangaType
 import com.rn.library.data.WorkType
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
+/**
+ * Клиент прямого парсинга https://myanimelist.net (без сторонних API и прокси).
+ */
 object JikanClient {
-    private const val BASE_URL = "https://api.jikan.moe/v4"
-    private const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+    private const val BASE_URL = "https://myanimelist.net"
+    private const val USER_AGENT =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
     fun isMalUrl(url: String): Boolean {
         return url.contains("myanimelist.net/anime/", ignoreCase = true) ||
@@ -28,43 +31,95 @@ object JikanClient {
         return Pair(type, id)
     }
 
-    private fun getShikiBase(): String = "${ShikimoriClient.getBaseUrl()}/api"
-    private const val SHIKI_UA = "MyLibraryApp/2.7 (Android; github.com/RealNeal/MyLib)"
-
     suspend fun search(
         query: String,
         filter: ShikimoriFilterType = ShikimoriFilterType.ALL
     ): Result<List<ShikimoriSearchResult>> = withContext(Dispatchers.IO) {
         try {
-            val encoded = URLEncoder.encode(query.trim(), "UTF-8")
-            val list = mutableListOf<ShikimoriSearchResult>()
-            val shikiBase = getShikiBase()
+            val trimmed = query.trim()
+            if (trimmed.isBlank()) return@withContext Result.success(emptyList())
 
-            val searchAnime = filter == ShikimoriFilterType.ALL || filter == ShikimoriFilterType.ANIME
-            val searchManga = filter == ShikimoriFilterType.ALL || filter == ShikimoriFilterType.MANGA || filter == ShikimoriFilterType.RANOBE
-
-            if (searchAnime && searchManga) {
-                val animeDeferred = async {
-                    val animeUrl = "$shikiBase/animes?search=$encoded&limit=15"
-                    fetchShikiMalSearchResults(animeUrl, "anime", WorkType.ANIME)
-                }
-                val mangaDeferred = async {
-                    val kindParam = if (filter == ShikimoriFilterType.RANOBE) "&kind=light_novel,novel" else ""
-                    val mangaUrl = "$shikiBase/mangas?search=$encoded$kindParam&limit=15"
-                    fetchShikiMalSearchResults(mangaUrl, "manga", if (filter == ShikimoriFilterType.RANOBE) WorkType.BOOK else WorkType.MANGA)
-                }
-                list.addAll(animeDeferred.await())
-                list.addAll(mangaDeferred.await())
-            } else if (searchAnime) {
-                val animeUrl = "$shikiBase/animes?search=$encoded&limit=15"
-                list.addAll(fetchShikiMalSearchResults(animeUrl, "anime", WorkType.ANIME))
-            } else if (searchManga) {
-                val kindParam = if (filter == ShikimoriFilterType.RANOBE) "&kind=light_novel,novel" else ""
-                val mangaUrl = "$shikiBase/mangas?search=$encoded$kindParam&limit=15"
-                list.addAll(fetchShikiMalSearchResults(mangaUrl, "manga", if (filter == ShikimoriFilterType.RANOBE) WorkType.BOOK else WorkType.MANGA))
+            val encoded = URLEncoder.encode(trimmed, "UTF-8")
+            val malType = when (filter) {
+                ShikimoriFilterType.ANIME -> "anime"
+                ShikimoriFilterType.MANGA, ShikimoriFilterType.RANOBE -> "manga"
+                ShikimoriFilterType.ALL -> "all"
             }
 
-            Result.success(list)
+            val prefixUrl = "$BASE_URL/search/prefix.json?type=$malType&keyword=$encoded&v=1"
+            val json = fetchJson(prefixUrl)
+            val results = mutableListOf<ShikimoriSearchResult>()
+
+            val categories = json?.optJSONArray("categories")
+            if (categories != null) {
+                for (c in 0 until categories.length()) {
+                    val cat = categories.optJSONObject(c) ?: continue
+                    val catType = cat.optString("type").lowercase()
+                    if (catType != "anime" && catType != "manga") continue
+                    if (filter == ShikimoriFilterType.ANIME && catType != "anime") continue
+                    if ((filter == ShikimoriFilterType.MANGA || filter == ShikimoriFilterType.RANOBE) && catType != "manga") continue
+
+                    val items = cat.optJSONArray("items") ?: continue
+                    for (i in 0 until items.length()) {
+                        val item = items.optJSONObject(i) ?: continue
+                        val id = item.optLong("id", 0L)
+                        if (id <= 0L) continue
+
+                        val payload = item.optJSONObject("payload")
+                        val mediaType = payload?.optString("media_type").orEmpty()
+                        val mediaLower = mediaType.lowercase()
+                        val isNovel = mediaLower.contains("novel")
+
+                        if (filter == ShikimoriFilterType.RANOBE && !isNovel) continue
+
+                        val targetType = when {
+                            catType == "anime" -> WorkType.ANIME
+                            isNovel -> WorkType.BOOK
+                            else -> WorkType.MANGA
+                        }
+
+                        val title = ParserUtils.cleanText(item.optString("name"))
+                        if (title.isBlank()) continue
+
+                        val url = item.optString("url")
+                            .takeIf { it.isNotBlank() }
+                            ?: "$BASE_URL/$catType/$id"
+                        val rawImage = item.optString("image_url").takeIf { it.isNotBlank() }
+                        val coverUrl = cleanMalSearchCover(rawImage)
+                        val year = payload?.optInt("start_year", 0)?.takeIf { it > 1900 }
+
+                        results.add(
+                            ShikimoriSearchResult(
+                                id = id,
+                                name = title,
+                                russian = mediaType.ifBlank { catType.uppercase() },
+                                kind = mediaLower.ifBlank { catType },
+                                year = year,
+                                coverUrl = coverUrl,
+                                targetType = targetType,
+                                endpoint = catType,
+                                url = url,
+                                source = MediaSource.MYANIMELIST
+                            )
+                        )
+                    }
+                }
+            }
+
+            if (results.isEmpty() && filter != ShikimoriFilterType.RANOBE) {
+                val htmlEndpoints = when (filter) {
+                    ShikimoriFilterType.ANIME -> listOf("anime")
+                    ShikimoriFilterType.MANGA -> listOf("manga")
+                    else -> listOf("anime", "manga")
+                }
+                for (ep in htmlEndpoints) {
+                    val searchPageUrl = "$BASE_URL/$ep.php?q=$encoded"
+                    val html = fetchHtml(searchPageUrl) ?: continue
+                    results.addAll(parseMalSearchHtml(html, ep))
+                }
+            }
+
+            Result.success(results.distinctBy { "${it.endpoint}:${it.id}" })
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -72,337 +127,291 @@ object JikanClient {
 
     suspend fun fetchDetails(endpoint: String, id: Long): Result<ParsedWorkMetadata> = withContext(Dispatchers.IO) {
         try {
-            val ep = if (endpoint == "animes") "anime" else if (endpoint == "mangas") "manga" else endpoint
-            val url = "$BASE_URL/$ep/$id/full"
-            val json = fetchJsonWithTimeout(url, 3500)
-            val data = json?.optJSONObject("data")
-            if (data == null) {
-                val shikiEndpoint = if (ep == "anime") "animes" else "mangas"
-                val shikiUrl = "${getShikiBase()}/$shikiEndpoint/$id"
-                val shikiJson = fetchJsonWithHeaders(shikiUrl, SHIKI_UA)
-                if (shikiJson != null) {
-                    return@withContext parseShikiMalDetails(shikiJson, ep, id)
-                }
-                return@withContext Result.failure(Exception("Данные не найдены на MyAnimeList"))
-            }
+            val normalizedEndpoint = if (endpoint.equals("manga", ignoreCase = true)) "manga" else "anime"
+            val url = "$BASE_URL/$normalizedEndpoint/$id"
+            val html = fetchHtml(url)
+                ?: return@withContext Result.failure(Exception("Не удалось загрузить страницу MyAnimeList"))
 
-            val title = data.optString("title").orEmpty()
-            val titleEn = data.optString("title_english").takeIf { it.isNotBlank() }
-            val titleJp = data.optString("title_japanese").takeIf { it.isNotBlank() }
-
-            val mainTitle = titleEn ?: title
-            val altTitles = mutableListOf<String>()
-            if (title.isNotBlank() && title != mainTitle) altTitles.add(title)
-            if (titleJp != null && titleJp != mainTitle) altTitles.add(titleJp)
-
-            data.optJSONArray("titles")?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    val tObj = arr.optJSONObject(i) ?: continue
-                    val tVal = tObj.optString("title").trim()
-                    if (tVal.isNotBlank() && tVal != mainTitle && !altTitles.contains(tVal)) {
-                        altTitles.add(tVal)
-                    }
-                }
-            }
-
-            val images = data.optJSONObject("images")
-            val webp = images?.optJSONObject("webp")
-            val jpg = images?.optJSONObject("jpg")
-            val coverUrl = webp?.optString("large_image_url")?.takeIf { it.isNotBlank() }
-                ?: jpg?.optString("large_image_url")?.takeIf { it.isNotBlank() }
-                ?: jpg?.optString("maximum_image_url")?.takeIf { it.isNotBlank() }
-                ?: jpg?.optString("image_url")?.takeIf { it.isNotBlank() }
-
-            val synopsis = data.optString("synopsis").orEmpty()
-            val cleanDesc = ParserUtils.cleanDescription(synopsis.replace(Regex("""\[Written by MAL Rewrite\]"""), ""))
-
-            val typeStr = data.optString("type").lowercase()
-            val isAnime = ep == "anime"
-            val isNovel = typeStr.contains("novel")
-            val targetType = when {
-                isAnime -> WorkType.ANIME
-                isNovel -> WorkType.BOOK
-                else -> WorkType.MANGA
-            }
-
-            val mangaType = when {
-                typeStr == "manhwa" -> MangaType.MANHWA
-                typeStr == "manhua" -> MangaType.MANHUA
-                !isAnime && !isNovel -> MangaType.MANGA
-                else -> null
-            }
-
-            val year = data.optInt("year").takeIf { it > 0 }
-                ?: data.optJSONObject("aired")?.optJSONObject("prop")?.optJSONObject("from")?.optInt("year")?.takeIf { it > 0 }
-                ?: data.optJSONObject("published")?.optJSONObject("prop")?.optJSONObject("from")?.optInt("year")?.takeIf { it > 0 }
-
-            val seasonStr = data.optString("season").lowercase()
-            val animeSeason = when (seasonStr) {
-                "winter" -> AnimeSeason.WINTER
-                "spring" -> AnimeSeason.SPRING
-                "summer" -> AnimeSeason.SUMMER
-                "fall" -> AnimeSeason.FALL
-                else -> null
-            }
-
-            val episodes = data.optDouble("episodes").takeIf { !it.isNaN() && it > 0 }
-            val chapters = data.optDouble("chapters").takeIf { !it.isNaN() && it > 0 }
-            val volumes = data.optDouble("volumes").takeIf { !it.isNaN() && it > 0 }
-
-            val genres = mutableListOf<String>()
-            val tags = mutableListOf<String>()
-            data.optJSONArray("genres")?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    val gObj = arr.optJSONObject(i) ?: continue
-                    val gName = gObj.optString("name").trim()
-                    if (gName.isNotBlank() && !genres.contains(gName)) {
-                        genres.add(gName)
-                    }
-                }
-            }
-            val appendTags: (String) -> Unit = { key ->
-                data.optJSONArray(key)?.let { arr ->
-                    for (i in 0 until arr.length()) {
-                        val gObj = arr.optJSONObject(i) ?: continue
-                        val gName = gObj.optString("name").trim()
-                        if (gName.isNotBlank() && !tags.contains(gName)) {
-                            tags.add(gName)
-                        }
-                    }
-                }
-            }
-            appendTags("themes")
-            appendTags("demographics")
-
-            // Authors
-            var authorName: String? = null
-            data.optJSONArray("authors")?.let { arr ->
-                if (arr.length() > 0) {
-                    val rawA = arr.optJSONObject(0)?.optString("name")
-                    authorName = ParserUtils.sanitizeAuthor(rawA)
-                }
-            }
-
-            val malUrl = data.optString("url").takeIf { it.isNotBlank() }
-                ?: "https://myanimelist.net/$ep/$id"
-
-            Result.success(
-                ParsedWorkMetadata(
-                    title = mainTitle,
-                    alternativeTitles = altTitles.distinct(),
-                    description = cleanDesc,
-                    type = targetType,
-                    mangaType = mangaType,
-                    animeSeason = animeSeason,
-                    year = year,
-                    episodes = if (targetType == WorkType.ANIME) episodes else null,
-                    chapters = if (targetType == WorkType.MANGA) chapters else null,
-                    volumes = if (targetType == WorkType.MANGA) volumes else null,
-                    bookChapters = if (targetType == WorkType.BOOK) chapters else null,
-                    coverUrl = coverUrl,
-                    author = authorName,
-                    genres = ParserUtils.normalizeChips(genres),
-                    tags = ParserUtils.normalizeChips(tags),
-                    link = malUrl,
-                    source = MediaSource.MYANIMELIST
-                )
-            )
+            Result.success(parseMalDetailsHtml(normalizedEndpoint, id, html, url))
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
-    private fun fetchShikiMalSearchResults(
-        urlStr: String,
+    internal fun parseMalDetailsHtml(
         endpoint: String,
-        targetType: WorkType
-    ): List<ShikimoriSearchResult> {
-        val text = fetchTextWithHeaders(urlStr, SHIKI_UA) ?: return emptyList()
-        val arr = try { org.json.JSONArray(text) } catch (_: Exception) { return emptyList() }
-        val list = mutableListOf<ShikimoriSearchResult>()
+        id: Long,
+        html: String,
+        url: String = "$BASE_URL/$endpoint/$id"
+    ): ParsedWorkMetadata {
+        val isAnime = endpoint.equals("anime", ignoreCase = true)
 
-        for (i in 0 until arr.length()) {
-            val item = arr.optJSONObject(i) ?: continue
-            val id = item.optLong("id")
-            val name = item.optString("name").orEmpty()
-            val rus = item.optString("russian").orEmpty()
-            val kind = item.optString("kind").lowercase()
-
-            val imageObj = item.optJSONObject("image")
-            val rawCover = imageObj?.optString("original")?.takeIf { it.isNotBlank() }
-                ?: imageObj?.optString("preview")?.takeIf { it.isNotBlank() }
-            val coverUrl = when {
-                rawCover == null -> null
-                rawCover.startsWith("http") -> rawCover
-                else -> "https://shikimori.io$rawCover"
-            }
-
-            val year = item.optString("aired_on").takeIf { it.isNotBlank() }?.take(4)?.toIntOrNull()
-                ?: item.optString("released_on").takeIf { it.isNotBlank() }?.take(4)?.toIntOrNull()
-
-            val eps = item.optInt("episodes").takeIf { it > 0 }
-            val chs = item.optInt("chapters").takeIf { it > 0 }
-            val vols = item.optInt("volumes").takeIf { it > 0 }
-
-            val isBook = kind.contains("novel") || targetType == WorkType.BOOK
-            val actualTarget = when {
-                targetType == WorkType.ANIME -> WorkType.ANIME
-                isBook -> WorkType.BOOK
-                else -> WorkType.MANGA
-            }
-
-            list.add(
-                ShikimoriSearchResult(
-                    id = id,
-                    name = name.ifBlank { rus },
-                    russian = if (rus.isNotBlank() && rus != name) rus else "",
-                    kind = kind,
-                    year = year,
-                    coverUrl = coverUrl,
-                    episodes = eps,
-                    chapters = chs,
-                    volumes = vols,
-                    targetType = actualTarget,
-                    endpoint = endpoint,
-                    url = "https://myanimelist.net/$endpoint/$id",
-                    source = MediaSource.MYANIMELIST,
-                    stringId = id.toString()
-                )
-            )
+        val h1Title = if (isAnime) {
+            Regex("""<h1[^>]*class="[^"]*title-name[^"]*"[^>]*>([\s\S]*?)</h1>""", RegexOption.IGNORE_CASE)
+                .find(html)?.groupValues?.get(1)
+        } else {
+            Regex("""<span[^>]*class="[^"]*h1-title[^"]*"[^>]*><span[^>]*itemprop="name"[^>]*>([\s\S]*?)(?:<br\s*/?>|<span[^>]*class="[^"]*title-english|</span>)""", RegexOption.IGNORE_CASE)
+                .find(html)?.groupValues?.get(1)
+                ?: Regex("""<span[^>]*itemprop="name"[^>]*>([^<]+)""", RegexOption.IGNORE_CASE)
+                    .find(html)?.groupValues?.get(1)
         }
-        return list
-    }
 
-    private fun parseShikiMalDetails(
-        json: JSONObject,
-        endpoint: String,
-        id: Long
-    ): Result<ParsedWorkMetadata> {
-        val name = json.optString("name").orEmpty()
-        val rus = json.optString("russian").orEmpty()
-        val mainTitle = name.ifBlank { rus }
+        val ogTitle = Regex("""<meta[^>]*property="og:title"[^>]*content="([^"]+)"""", RegexOption.IGNORE_CASE)
+            .find(html)?.groupValues?.get(1)
+            ?.replace(Regex("""\s*-\s*MyAnimeList\.net$""", RegexOption.IGNORE_CASE), "")
+
+        val mainTitle = ParserUtils.cleanText(
+            stripHtmlTags(h1Title.orEmpty()).ifBlank { ogTitle.orEmpty() }
+        ).ifBlank { "MyAnimeList #$id" }
+
         val altTitles = mutableListOf<String>()
-        if (rus.isNotBlank() && rus != mainTitle) altTitles.add(rus)
-        json.optJSONArray("synonyms")?.let { arr ->
-            for (i in 0 until arr.length()) {
-                val s = arr.optString(i).trim()
-                if (s.isNotBlank() && s != mainTitle && !altTitles.contains(s)) altTitles.add(s)
-            }
-        }
-        json.optJSONArray("english")?.let { arr ->
-            for (i in 0 until arr.length()) {
-                val s = arr.optString(i).trim()
-                if (s.isNotBlank() && s != mainTitle && !altTitles.contains(s)) altTitles.add(s)
-            }
-        }
-        json.optJSONArray("japanese")?.let { arr ->
-            for (i in 0 until arr.length()) {
-                val s = arr.optString(i).trim()
-                if (s.isNotBlank() && s != mainTitle && !altTitles.contains(s)) altTitles.add(s)
+        fun addAlt(candidate: String?) {
+            val clean = ParserUtils.cleanText(candidate.orEmpty())
+            if (clean.isNotBlank() && !clean.equals(mainTitle, ignoreCase = true) && !altTitles.contains(clean)) {
+                altTitles.add(clean)
             }
         }
 
-        val imageObj = json.optJSONObject("image")
-        val rawCover = imageObj?.optString("original")?.takeIf { it.isNotBlank() }
-            ?: imageObj?.optString("preview")?.takeIf { it.isNotBlank() }
-        val coverUrl = when {
-            rawCover == null -> null
-            rawCover.startsWith("http") -> rawCover
-            else -> "https://shikimori.io$rawCover"
+        val subEnglish = if (isAnime) {
+            Regex("""<p[^>]*class="[^"]*title-english[^"]*"[^>]*>([\s\S]*?)</p>""", RegexOption.IGNORE_CASE)
+                .find(html)?.groupValues?.get(1)
+        } else {
+            Regex("""<span[^>]*class="[^"]*title-english[^"]*"[^>]*>([\s\S]*?)</span>""", RegexOption.IGNORE_CASE)
+                .find(html)?.groupValues?.get(1)
+        }
+        addAlt(stripHtmlTags(subEnglish.orEmpty()))
+
+        var mediaTypeRaw = ""
+        var year: Int? = null
+        var animeSeason: AnimeSeason? = null
+        var episodes: Double? = null
+        var chapters: Double? = null
+        var volumes: Double? = null
+        val authorsList = mutableListOf<String>()
+        val genresList = mutableListOf<String>()
+        val tagsList = mutableListOf<String>()
+
+        val blockRegex = Regex("""<div[^>]*class="[^"]*spaceit_pad[^"]*"[^>]*>([\s\S]*?)</div>""", RegexOption.IGNORE_CASE)
+        val labelRegex = Regex("""<span[^>]*class="dark_text"[^>]*>([^<]+)</span>""", RegexOption.IGNORE_CASE)
+        val linkRegex = Regex("""<a[^>]*>([\s\S]*?)</a>""", RegexOption.IGNORE_CASE)
+
+        for (match in blockRegex.findAll(html)) {
+            val block = match.groupValues[1]
+            val label = ParserUtils.cleanText(labelRegex.find(block)?.groupValues?.get(1).orEmpty())
+                .trimEnd(':').lowercase()
+            if (label.isBlank()) continue
+
+            val withoutLabel = block.replaceFirst(labelRegex, "")
+            val plainValue = ParserUtils.cleanText(stripHtmlTags(withoutLabel))
+            val linkValues = linkRegex.findAll(withoutLabel)
+                .map { ParserUtils.cleanText(stripHtmlTags(it.groupValues[1])) }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .toList()
+
+            when (label) {
+                "english", "japanese" -> addAlt(plainValue)
+                "synonyms" -> plainValue.split(',').forEach { addAlt(it) }
+                "type" -> mediaTypeRaw = linkValues.firstOrNull() ?: plainValue
+                "episodes" -> episodes = Regex("""^(\d+)""").find(plainValue)?.groupValues?.get(1)?.toDoubleOrNull()
+                "volumes" -> volumes = Regex("""^(\d+)""").find(plainValue)?.groupValues?.get(1)?.toDoubleOrNull()
+                "chapters" -> chapters = Regex("""^(\d+)""").find(plainValue)?.groupValues?.get(1)?.toDoubleOrNull()
+                "aired", "published" -> {
+                    if (year == null) {
+                        year = Regex("""\b(19\d{2}|20\d{2})\b""").find(plainValue)?.groupValues?.get(1)?.toIntOrNull()
+                    }
+                }
+                "premiered" -> {
+                    val text = (linkValues.firstOrNull() ?: plainValue).lowercase()
+                    if (year == null) {
+                        year = Regex("""\b(19\d{2}|20\d{2})\b""").find(text)?.groupValues?.get(1)?.toIntOrNull()
+                    }
+                    animeSeason = when {
+                        text.contains("winter") -> AnimeSeason.WINTER
+                        text.contains("spring") -> AnimeSeason.SPRING
+                        text.contains("summer") -> AnimeSeason.SUMMER
+                        text.contains("fall") || text.contains("autumn") -> AnimeSeason.FALL
+                        else -> animeSeason
+                    }
+                }
+                "studios" -> {
+                    if (isAnime && authorsList.isEmpty()) {
+                        linkValues.filter { !it.equals("None found", ignoreCase = true) && !it.startsWith("add ", ignoreCase = true) }
+                            .forEach { if (!authorsList.contains(it)) authorsList.add(it) }
+                    }
+                }
+                "authors" -> {
+                    if (!isAnime) {
+                        val names = if (linkValues.isNotEmpty()) linkValues else listOf(plainValue)
+                        names.forEach { rawName ->
+                            val cleanName = formatMalPersonName(rawName)
+                            if (cleanName.isNotBlank() && !authorsList.contains(cleanName)) {
+                                authorsList.add(cleanName)
+                            }
+                        }
+                    }
+                }
+                "genres", "genre", "explicit genres", "explicit genre", "demographic" -> {
+                    linkValues.forEach { g ->
+                        if (!genresList.contains(g)) genresList.add(g)
+                    }
+                }
+                "themes", "theme" -> {
+                    linkValues.forEach { t ->
+                        if (!tagsList.contains(t)) tagsList.add(t)
+                    }
+                }
+            }
         }
 
-        val descHtml = json.optString("description_html").ifBlank { json.optString("description") }
-        val cleanDesc = ParserUtils.cleanDescription(descHtml)
+        val ogImage = Regex("""<meta[^>]*property="og:image"[^>]*content="([^"]+)"""", RegexOption.IGNORE_CASE)
+            .find(html)?.groupValues?.get(1)
+        val coverUrl = upgradeMalCover(ogImage)
 
-        val year = json.optString("aired_on").takeIf { it.isNotBlank() }?.take(4)?.toIntOrNull()
-            ?: json.optString("released_on").takeIf { it.isNotBlank() }?.take(4)?.toIntOrNull()
+        val rawDescHtml = if (isAnime) {
+            Regex("""<p[^>]*itemprop="description"[^>]*>([\s\S]*?)</p>""", RegexOption.IGNORE_CASE)
+                .find(html)?.groupValues?.get(1)
+        } else {
+            Regex("""<span[^>]*itemprop="description"[^>]*>([\s\S]*?)</span>""", RegexOption.IGNORE_CASE)
+                .find(html)?.groupValues?.get(1)
+        }
+        val cleanedRawDesc = rawDescHtml
+            ?.replace(Regex("""\(\s*Source:[^)]+\)""", RegexOption.IGNORE_CASE), "")
+            ?.replace(Regex("""\[\s*Written by MAL Rewrite\s*\]""", RegexOption.IGNORE_CASE), "")
+        val cleanDesc = ParserUtils.cleanDescription(cleanedRawDesc.orEmpty())
 
-        val kind = json.optString("kind").lowercase()
-        val isAnime = endpoint == "anime"
-        val isNovel = kind.contains("novel")
+        val kindLower = mediaTypeRaw.lowercase()
+        val isNovel = !isAnime && kindLower.contains("novel")
         val targetType = when {
             isAnime -> WorkType.ANIME
             isNovel -> WorkType.BOOK
             else -> WorkType.MANGA
         }
         val mangaType = when {
-            kind == "manhwa" -> MangaType.MANHWA
-            kind == "manhua" -> MangaType.MANHUA
-            !isAnime && !isNovel -> MangaType.MANGA
+            kindLower == "manhwa" -> MangaType.MANHWA
+            kindLower == "manhua" -> MangaType.MANHUA
+            targetType == WorkType.MANGA -> MangaType.MANGA
             else -> null
         }
 
-        val episodes = json.optDouble("episodes").takeIf { !it.isNaN() && it > 0 }
-        val chapters = json.optDouble("chapters").takeIf { !it.isNaN() && it > 0 }
-        val volumes = json.optDouble("volumes").takeIf { !it.isNaN() && it > 0 }
+        val authorStr = ParserUtils.sanitizeAuthor(authorsList.joinToString(", "))
 
-        val genres = mutableListOf<String>()
-        json.optJSONArray("genres")?.let { arr ->
-            for (i in 0 until arr.length()) {
-                val g = arr.optJSONObject(i)?.optString("name")?.trim()
-                if (!g.isNullOrBlank() && !genres.contains(g)) genres.add(g)
-            }
-        }
-
-        return Result.success(
-            ParsedWorkMetadata(
-                title = mainTitle,
-                alternativeTitles = altTitles.distinct(),
-                description = cleanDesc,
-                type = targetType,
-                mangaType = mangaType,
-                year = year,
-                episodes = if (targetType == WorkType.ANIME) episodes else null,
-                chapters = if (targetType == WorkType.MANGA) chapters else null,
-                volumes = if (targetType == WorkType.MANGA) volumes else null,
-                bookChapters = if (targetType == WorkType.BOOK) chapters else null,
-                coverUrl = coverUrl,
-                genres = ParserUtils.normalizeChips(genres),
-                link = "https://myanimelist.net/$endpoint/$id",
-                source = MediaSource.MYANIMELIST
-            )
+        return ParsedWorkMetadata(
+            title = mainTitle,
+            alternativeTitles = altTitles.distinct(),
+            description = cleanDesc,
+            type = targetType,
+            mangaType = mangaType,
+            animeSeason = if (targetType == WorkType.ANIME) animeSeason else null,
+            year = year,
+            episodes = if (targetType == WorkType.ANIME) episodes else null,
+            chapters = if (targetType == WorkType.MANGA) chapters else null,
+            volumes = if (targetType == WorkType.MANGA) volumes else null,
+            bookChapters = if (targetType == WorkType.BOOK) chapters else null,
+            coverUrl = coverUrl,
+            author = authorStr,
+            genres = ParserUtils.normalizeChips(genresList),
+            tags = ParserUtils.normalizeChips(tagsList),
+            link = "$BASE_URL/${if (isAnime) "anime" else "manga"}/$id",
+            source = MediaSource.MYANIMELIST
         )
     }
 
-    private fun fetchJsonWithTimeout(urlString: String, timeoutMs: Int): JSONObject? {
+    private fun parseMalSearchHtml(html: String, endpoint: String): List<ShikimoriSearchResult> {
+        val list = mutableListOf<ShikimoriSearchResult>()
+        val rowRegex = Regex(
+            """<a[^>]*href="(https?://myanimelist\.net/$endpoint/(\d+)/[^"]*)"[^>]*class="[^"]*hoverinfo_trigger[^"]*fw-b[^"]*"[^>]*>([\s\S]*?)</a>""",
+            RegexOption.IGNORE_CASE
+        )
+        for (m in rowRegex.findAll(html).take(15)) {
+            val url = m.groupValues[1]
+            val id = m.groupValues[2].toLongOrNull() ?: continue
+            val name = ParserUtils.cleanText(stripHtmlTags(m.groupValues[3]))
+            if (name.isBlank()) continue
+            list.add(
+                ShikimoriSearchResult(
+                    id = id,
+                    name = name,
+                    russian = endpoint.uppercase(),
+                    kind = endpoint,
+                    year = null,
+                    coverUrl = null,
+                    targetType = if (endpoint == "anime") WorkType.ANIME else WorkType.MANGA,
+                    endpoint = endpoint,
+                    url = url,
+                    source = MediaSource.MYANIMELIST
+                )
+            )
+        }
+        return list
+    }
+
+    private fun cleanMalSearchCover(raw: String?): String? {
+        if (raw.isNullOrBlank() || raw.contains("questionmark", ignoreCase = true)) return null
+        val cleaned = raw
+            .replace(Regex("""/r/\d+x\d+"""), "")
+            .substringBefore("?")
+        return ParserUtils.upgradeCoverUrl(cleaned)
+    }
+
+    private fun upgradeMalCover(raw: String?): String? {
+        if (raw.isNullOrBlank() || raw.contains("questionmark", ignoreCase = true)) return null
+        val noQuery = raw.substringBefore("?").replace(Regex("""/r/\d+x\d+"""), "")
+        val large = Regex("""^(https://cdn\.myanimelist\.net/images/(?:anime|manga)/\d+/\d+)(\.jpg)$""", RegexOption.IGNORE_CASE)
+            .replace(noQuery) { "${it.groupValues[1]}l${it.groupValues[2]}" }
+        return ParserUtils.upgradeCoverUrl(large)
+    }
+
+    private fun formatMalPersonName(raw: String): String {
+        val cleaned = ParserUtils.cleanText(raw)
+        if (!cleaned.contains(",")) return cleaned
+        val parts = cleaned.split(",").map { it.trim() }.filter { it.isNotBlank() }
+        return if (parts.size == 2) "${parts[1]} ${parts[0]}" else cleaned
+    }
+
+    private fun stripHtmlTags(raw: String): String {
+        return raw.replace(Regex("""<[^>]+>"""), " ")
+    }
+
+    private fun fetchJson(urlString: String): JSONObject? {
+        val text = fetchText(urlString, "application/json, text/javascript, */*; q=0.01") ?: return null
         return try {
-            val url = URL(urlString)
-            val conn = url.openConnection() as HttpURLConnection
-            conn.setRequestProperty("User-Agent", USER_AGENT)
-            conn.setRequestProperty("Accept", "application/json")
-            conn.connectTimeout = timeoutMs
-            conn.readTimeout = timeoutMs
-            if (conn.responseCode !in 200..299) return null
-            val text = conn.inputStream.bufferedReader().use { it.readText() }
             JSONObject(text)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
     }
 
-    private fun fetchJsonWithHeaders(urlString: String, userAgent: String): JSONObject? {
-        val text = fetchTextWithHeaders(urlString, userAgent) ?: return null
-        return try {
-            JSONObject(text)
-        } catch (e: Exception) {
-            null
-        }
+    private fun fetchHtml(urlString: String): String? {
+        return fetchText(urlString, "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
     }
 
-    private fun fetchTextWithHeaders(urlString: String, userAgent: String): String? {
-        val url = URL(urlString)
-        val conn = url.openConnection() as HttpURLConnection
-        return try {
-            conn.setRequestProperty("User-Agent", userAgent)
-            conn.setRequestProperty("Accept", "application/json")
-            conn.connectTimeout = 6000
-            conn.readTimeout = 8000
-            if (conn.responseCode !in 200..299) return null
-            conn.inputStream.bufferedReader().use { it.readText() }
-        } catch (e: Exception) {
-            null
-        } finally {
-            conn.disconnect()
+    private fun fetchText(urlString: String, acceptHeader: String): String? {
+        var currentUrl = urlString
+        for (i in 0 until 4) {
+            val conn = URL(currentUrl).openConnection() as HttpURLConnection
+            try {
+                conn.instanceFollowRedirects = false
+                conn.setRequestProperty("User-Agent", USER_AGENT)
+                conn.setRequestProperty("Accept", acceptHeader)
+                conn.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+                conn.setRequestProperty("Referer", "$BASE_URL/")
+                conn.connectTimeout = 8000
+                conn.readTimeout = 10000
+                val code = conn.responseCode
+                if (code in 300..399) {
+                    val loc = conn.getHeaderField("Location") ?: return null
+                    currentUrl = if (loc.startsWith("http")) loc else "$BASE_URL$loc"
+                    continue
+                }
+                if (code !in 200..299) return null
+                return conn.inputStream.bufferedReader().use { it.readText() }
+            } catch (_: Exception) {
+                return null
+            } finally {
+                conn.disconnect()
+            }
         }
+        return null
     }
 }

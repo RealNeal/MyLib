@@ -1,4 +1,4 @@
-package com.rn.library.ui.theme
+﻿package com.rn.library.ui.theme
 
 import android.os.Build
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors

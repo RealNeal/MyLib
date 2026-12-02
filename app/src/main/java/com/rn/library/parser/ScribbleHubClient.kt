@@ -634,9 +634,11 @@ object ScribbleHubClient {
             }
         }
 
-        // Year from lastUpdated (e.g. 2024-05-10T10:20:36+00:00)
+        // Start year: query /chapters for earliest chapter publishedAt, fallback to lastUpdated
+        val startYear = fetchStartYearFromChaptersApi(seriesId)
         val lastUpdated = data.optString("lastUpdated", "")
-        val year = Regex("""^(\d{4})""").find(lastUpdated)?.groupValues?.get(1)?.toIntOrNull()
+        val fallbackYear = Regex("""^(\d{4})""").find(lastUpdated)?.groupValues?.get(1)?.toIntOrNull()
+        val year = startYear ?: fallbackYear
 
         val cleanSlug = if (slug.startsWith("$seriesId-")) slug.removePrefix("$seriesId-") else slug
         val link = if (cleanSlug.isNotBlank()) {
@@ -659,6 +661,40 @@ object ScribbleHubClient {
             link = link,
             source = MediaSource.SCRIBBLEHUB
         )
+    }
+
+    private fun fetchStartYearFromChaptersApi(seriesId: Long): Int? {
+        var conn: HttpURLConnection? = null
+        try {
+            val baseUrl = getBaseUrl()
+            val url = URL("$baseUrl$API_PATH/stories/$seriesId/chapters")
+            conn = url.openConnection() as HttpURLConnection
+            conn.instanceFollowRedirects = true
+            conn.setRequestProperty("User-Agent", USER_AGENT)
+            conn.setRequestProperty("Accept", "application/json")
+            conn.setRequestProperty("Referer", "$DEFAULT_BASE_URL/")
+            conn.setRequestProperty("Cookie", "mature=1; sh_mature=1; birthdate=1990-01-01; adult=1")
+            conn.connectTimeout = 6000
+            conn.readTimeout = 8000
+            if (conn.responseCode !in 200..299) return null
+
+            val jsonText = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val dataArr = JSONObject(jsonText).optJSONArray("data") ?: return null
+            var minYear: Int? = null
+            for (i in 0 until dataArr.length()) {
+                val ch = dataArr.optJSONObject(i) ?: continue
+                val pub = ch.optString("publishedAt", "")
+                val y = Regex("""^(\d{4})""").find(pub)?.groupValues?.get(1)?.toIntOrNull()
+                if (y != null && y > 1990 && (minYear == null || y < minYear)) {
+                    minYear = y
+                }
+            }
+            return minYear
+        } catch (_: Exception) {
+            return null
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) {}
+        }
     }
 
     private fun parseMetadataFromHtml(html: String, seriesId: Long, webUrl: String): ParsedWorkMetadata? {

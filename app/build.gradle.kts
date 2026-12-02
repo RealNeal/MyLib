@@ -1,7 +1,17 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
+
+val localProperties = Properties().apply {
+    val localPropertiesFile = rootProject.file("local.properties")
+    if (localPropertiesFile.exists()) {
+        localPropertiesFile.inputStream().use { load(it) }
+    }
+}
+val kinopoiskApiKey: String = localProperties.getProperty("kinopoisk.api.key") ?: ""
 
 android {
     namespace = "com.rn.library"
@@ -13,10 +23,11 @@ android {
         applicationId = "com.rn.library"
         minSdk = 24
         targetSdk = 37
-        versionCode = 24
-        versionName = "3.4"
+        versionCode = 28
+        versionName = "3.8"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "KINOPOISK_API_KEY", "\"$kinopoiskApiKey\"")
     }
 
     buildTypes {
@@ -35,6 +46,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

@@ -1,4 +1,4 @@
-package com.rn.library.ui.screens
+﻿package com.rn.library.ui.screens
 
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -15,9 +16,19 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.input.TextFieldDecorator
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.OffsetMapping
@@ -138,6 +149,7 @@ fun parseLinksForSave(input: String): Pair<String?, String?> {
     return Pair(first, second)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddWorkScreen(
     onBack: () -> Unit,
@@ -174,6 +186,22 @@ fun AddWorkScreen(
 
     // Основные поля
     var title by remember(work?.title) { mutableStateOf(ParserUtils.cleanText(work?.title)) }
+    val titleState = rememberTextFieldState(initialText = title)
+    var lastSyncedTitle by remember { mutableStateOf(title) }
+    LaunchedEffect(titleState) {
+        snapshotFlow { titleState.text.toString() }.collect { current ->
+            if (current != title) {
+                lastSyncedTitle = current
+                title = current
+            }
+        }
+    }
+    LaunchedEffect(title) {
+        if (title != lastSyncedTitle && titleState.text.toString() != title) {
+            lastSyncedTitle = title
+            titleState.setTextAndPlaceCursorAtEnd(title)
+        }
+    }
     var alternativeTitles by remember(work?.otherTitle) { mutableStateOf(formatAlternativeTitlesForDisplay(work?.otherTitle)) }
     var author by remember(work?.author) {
         val a = work?.author?.trim()
@@ -228,11 +256,15 @@ fun AddWorkScreen(
     var linksText by remember(work?.link, work?.link2, work?.links) {
         mutableStateOf(work?.allLinks()?.joinToString("\n") ?: "")
     }
+    val currentAppLanguage = remember(context) {
+        val langCode = context.resources.configuration.locales[0]?.language?.lowercase() ?: "en"
+        Language.values().firstOrNull { it.languageTag.equals(langCode, ignoreCase = true) } ?: Language.ENGLISH
+    }
     var genres by remember(work?.genres) {
-        mutableStateOf(GenreTagTranslator.translateAndNormalizeChips(work?.genres ?: emptyList(), Language.RUSSIAN))
+        mutableStateOf(GenreTagTranslator.translateAndNormalizeChips(work?.genres ?: emptyList(), currentAppLanguage))
     }
     var tags by remember(work?.tags) {
-        mutableStateOf(GenreTagTranslator.translateAndNormalizeChips(work?.tags ?: emptyList(), Language.RUSSIAN))
+        mutableStateOf(GenreTagTranslator.translateAndNormalizeChips(work?.tags ?: emptyList(), currentAppLanguage))
     }
     var genreInput by remember { mutableStateOf("") }
     var tagInput by remember { mutableStateOf("") }
@@ -243,18 +275,18 @@ fun AddWorkScreen(
             "Приключения", "Психология", "Романтика", "Сверхъестественное",
             "Спорт", "Сёнэн", "Сэйнэн", "Сёдзё", "Триллер", "Ужасы",
             "Фантастика", "Фэнтези", "Школа", "Экшен"
-        )
+        ).map { GenreTagTranslator.translateTag(it, currentAppLanguage) }
     }
     val existingGenres = remember {
         GenreTagTranslator.translateAndNormalizeChips(
             repository.getAllWorks().flatMap { it.genres.orEmpty() } + defaultGenres + com.rn.library.data.GenreTagManager.getCustomGenres(context),
-            Language.RUSSIAN
+            currentAppLanguage
         ).sorted()
     }
     val existingTags = remember {
         GenreTagTranslator.translateAndNormalizeChips(
             repository.getAllWorks().flatMap { it.tags.orEmpty() } + com.rn.library.data.GenreTagManager.getCustomTags(context),
-            Language.RUSSIAN
+            currentAppLanguage
         ).sorted()
     }
     var note by remember(work?.note) { mutableStateOf(work?.note ?: "") }
@@ -397,25 +429,82 @@ fun AddWorkScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Название
-            OutlinedTextField(
-                value = title,
-                onValueChange = { title = it },
-                label = { Text(stringResource(R.string.title)) },
-                placeholder = { Text(stringResource(R.string.title_placeholder)) },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                trailingIcon = {
-                    IconButton(onClick = { showNetworkSearchDialog = true }) {
-                        Icon(
-                            imageVector = Icons.Default.CloudDownload,
-                            contentDescription = stringResource(R.string.search_network),
-                            tint = parserIconColor
+            // Название (TextFieldState + own ScrollState keeps cursor/scroll in place on long titles)
+            val titleInteractionSource = remember { MutableInteractionSource() }
+            val titleScrollState = rememberScrollState()
+            val density = LocalDensity.current
+            val titleTopPadding = with(density) { 8.sp.toDp() }
+            val mergedTitleStyle = LocalTextStyle.current.merge(TextStyle(color = text))
+            CompositionLocalProvider(LocalTextSelectionColors provides fieldColors.textSelectionColors) {
+                BasicTextField(
+                    state = titleState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics(mergeDescendants = true) {}
+                        .padding(top = titleTopPadding)
+                        .defaultMinSize(
+                            minWidth = OutlinedTextFieldDefaults.MinWidth,
+                            minHeight = OutlinedTextFieldDefaults.MinHeight
+                        ),
+                    textStyle = mergedTitleStyle,
+                    cursorBrush = SolidColor(fieldHighlight),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    interactionSource = titleInteractionSource,
+                    scrollState = titleScrollState,
+                    decorator = TextFieldDecorator { innerTextField ->
+                        OutlinedTextFieldDefaults.DecorationBox(
+                            value = titleState.text.toString(),
+                            innerTextField = {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier.weight(1f),
+                                        contentAlignment = Alignment.CenterStart,
+                                        propagateMinConstraints = true
+                                    ) {
+                                        innerTextField()
+                                    }
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .clickable { showNetworkSearchDialog = true },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.CloudDownload,
+                                            contentDescription = stringResource(R.string.search_network),
+                                            tint = parserIconColor,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                            },
+                            enabled = true,
+                            singleLine = true,
+                            visualTransformation = VisualTransformation.None,
+                            interactionSource = titleInteractionSource,
+                            label = { Text(stringResource(R.string.title)) },
+                            placeholder = { Text(stringResource(R.string.title_placeholder)) },
+                            contentPadding = OutlinedTextFieldDefaults.contentPadding(end = 8.dp),
+                            colors = fieldColors,
+                            container = {
+                                OutlinedTextFieldDefaults.Container(
+                                    enabled = true,
+                                    isError = false,
+                                    interactionSource = titleInteractionSource,
+                                    colors = fieldColors,
+                                    shape = OutlinedTextFieldDefaults.shape
+                                )
+                            }
                         )
                     }
-                },
-                colors = fieldColors
-            )
+                )
+            }
 
             // Альтернативные названия: фиксированная высота + изоляция скролла от формы
             ScrollIsolatedMultilineField(
@@ -1061,7 +1150,8 @@ fun AddWorkScreen(
                 suggestions = existingGenres,
                 fieldColors = fieldColors,
                 chipAccentColor = fieldHighlight,
-                isTag = false
+                isTag = false,
+                currentLanguage = currentAppLanguage
             )
 
             // Теги
@@ -1075,7 +1165,8 @@ fun AddWorkScreen(
                 suggestions = existingTags,
                 fieldColors = fieldColors,
                 chipAccentColor = fieldHighlight,
-                isTag = true
+                isTag = true,
+                currentLanguage = currentAppLanguage
             )
 
             // Ссылки (одиночное поле для нескольких ссылок)
@@ -1149,8 +1240,8 @@ fun AddWorkScreen(
                         author = author.trim().ifEmpty { null },
                         note = note.ifEmpty { null },
                         updatedAt = System.currentTimeMillis(),
-                        genres = GenreTagTranslator.translateAndNormalizeChips(genres, Language.RUSSIAN),
-                        tags = GenreTagTranslator.translateAndNormalizeChips(tags, Language.RUSSIAN),
+                        genres = GenreTagTranslator.translateAndNormalizeChips(genres, currentAppLanguage),
+                        tags = GenreTagTranslator.translateAndNormalizeChips(tags, currentAppLanguage),
                         // Сохраняем существующие поля
                         abandonedProgress = work?.abandonedProgress,
                         readingPeriods = work?.readingPeriods ?: emptyList(),
@@ -1195,8 +1286,9 @@ fun AddWorkScreen(
             onWorkSelected = { metadata, localCoverPath ->
                 NetworkParserManager.clearCache()
                 try {
-                    title = ParserUtils.cleanText(metadata.title)
-                    val cleanAlt = metadata.alternativeTitles
+                    val normalizedMeta = ParserUtils.stripAuthorFromBookMetadata(metadata)
+                    title = ParserUtils.cleanText(normalizedMeta.title)
+                    val cleanAlt = normalizedMeta.alternativeTitles
                         .map { ParserUtils.cleanText(it) }
                         .filter { it.isNotBlank() && !it.equals("null", ignoreCase = true) && it != title }
                     alternativeTitles = if (cleanAlt.isNotEmpty()) cleanAlt.joinToString("\n") else ""
@@ -1238,10 +1330,10 @@ fun AddWorkScreen(
                     val cleanAuthor = ParserUtils.sanitizeAuthor(metadata.author)
                     author = cleanAuthor ?: ""
                     if (metadata.genres.isNotEmpty() || genres.isNotEmpty()) {
-                        genres = GenreTagTranslator.translateAndNormalizeChips(genres + metadata.genres, Language.RUSSIAN)
+                        genres = GenreTagTranslator.translateAndNormalizeChips(genres + metadata.genres, currentAppLanguage)
                     }
                     if (metadata.tags.isNotEmpty() || tags.isNotEmpty()) {
-                        tags = GenreTagTranslator.translateAndNormalizeChips(tags + metadata.tags, Language.RUSSIAN)
+                        tags = GenreTagTranslator.translateAndNormalizeChips(tags + metadata.tags, currentAppLanguage)
                     }
                     val existingLinks = linksText.split("\n", ";").map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
                     if (!metadata.link.isNullOrBlank() && !existingLinks.contains(metadata.link.trim())) {
@@ -1389,11 +1481,14 @@ private fun ChipInputSection(
     suggestions: List<String>,
     fieldColors: TextFieldColors,
     chipAccentColor: Color,
-    isTag: Boolean = false
+    isTag: Boolean = false,
+    currentLanguage: Language = Language.ENGLISH
 ) {
     var dropdownExpanded by remember { mutableStateOf(false) }
     val arrowColor = TitleColorBetween()
     val interactionSource = remember { MutableInteractionSource() }
+    val currentItems by rememberUpdatedState(items)
+    val currentOnItemsChange by rememberUpdatedState(onItemsChange)
 
     val availableSuggestions = suggestions.filter { it !in items }
     val filteredSuggestions = if (inputValue.isBlank()) {
@@ -1419,8 +1514,8 @@ private fun ChipInputSection(
             .map { if (isTag && it.startsWith("#")) it.removePrefix("#").trim() else it }
             .filter { it.isNotBlank() }
         if (newParts.isNotEmpty()) {
-            val updated = GenreTagTranslator.translateAndNormalizeChips(items + newParts, Language.RUSSIAN)
-            onItemsChange(updated)
+            val updated = GenreTagTranslator.translateAndNormalizeChips(currentItems + newParts, currentLanguage)
+            currentOnItemsChange(updated)
             onInputValueChange("")
         }
     }
@@ -1444,8 +1539,8 @@ private fun ChipInputSection(
                 modifier = Modifier
                     .fillMaxWidth()
                     .onFocusChanged { focusState ->
-                        if (focusState.isFocused && availableSuggestions.isNotEmpty()) {
-                            dropdownExpanded = true
+                        if (!focusState.isFocused) {
+                            dropdownExpanded = false
                         }
                     },
                 singleLine = true,
@@ -1481,30 +1576,33 @@ private fun ChipInputSection(
                 },
                 colors = fieldColors
             )
+        }
 
-            DropdownMenu(
-                expanded = dropdownExpanded && filteredSuggestions.isNotEmpty(),
-                onDismissRequest = { dropdownExpanded = false },
-                properties = PopupProperties(focusable = false),
+        if (dropdownExpanded && filteredSuggestions.isNotEmpty()) {
+            val suggestionsScroll = rememberScrollState()
+            Surface(
                 shape = RoundedCornerShape(14.dp),
-                containerColor = MaterialTheme.colorScheme.surface,
-                shadowElevation = 6.dp,
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 4.dp,
                 tonalElevation = 2.dp,
                 modifier = Modifier
-                    .heightIn(max = 260.dp)
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                    .fillMaxWidth()
+                    .heightIn(max = 220.dp)
             ) {
                 CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(suggestionsScroll)
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         filteredSuggestions.forEach { suggestion ->
                             val displaySuggestion = if (isTag && !suggestion.startsWith("#")) "#$suggestion" else suggestion
                             AssistChip(
                                 onClick = {
-                                    val translated = GenreTagTranslator.translateTag(suggestion, Language.RUSSIAN)
-                                    onItemsChange(GenreTagTranslator.translateAndNormalizeChips(items + listOf(translated), Language.RUSSIAN))
+                                    val translated = GenreTagTranslator.translateTag(suggestion, currentLanguage)
+                                    currentOnItemsChange(GenreTagTranslator.translateAndNormalizeChips(currentItems + listOf(translated), currentLanguage))
                                     onInputValueChange("")
                                     dropdownExpanded = false
                                 },
@@ -1537,31 +1635,54 @@ private fun ChipInputSection(
             CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
                 ChipsFlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalSpacing = 4.dp,
-                    verticalSpacing = 4.dp
+                    horizontalSpacing = 6.dp,
+                    verticalSpacing = 6.dp
                 ) {
                     items.forEach { item ->
-                        val displayLabel = if (isTag && !item.startsWith("#")) "#$item" else item
-                        AssistChip(
-                            onClick = { onItemsChange(items - item) },
-                            label = { Text(displayLabel, fontSize = 13.sp) },
-                            trailingIcon = {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = stringResource(R.string.delete),
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            colors = AssistChipDefaults.assistChipColors(
-                                containerColor = chipAccentColor.copy(alpha = 0.15f),
-                                labelColor = MaterialTheme.colorScheme.onSurface
-                            ),
-                            border = AssistChipDefaults.assistChipBorder(
-                                borderColor = chipAccentColor.copy(alpha = 0.45f),
-                                borderWidth = 1.dp,
-                                enabled = true
-                            )
-                        )
+                        key(item) {
+                            val displayLabel = if (isTag && !item.startsWith("#")) "#$item" else item
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = chipAccentColor.copy(alpha = 0.15f),
+                                border = BorderStroke(1.dp, chipAccentColor.copy(alpha = 0.45f))
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(start = 10.dp)
+                                ) {
+                                    Text(
+                                        text = displayLabel,
+                                        fontSize = 13.sp,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(vertical = 7.dp)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(
+                                                RoundedCornerShape(
+                                                    topStart = 4.dp,
+                                                    bottomStart = 4.dp,
+                                                    topEnd = 8.dp,
+                                                    bottomEnd = 8.dp
+                                                )
+                                            )
+                                            .clickable {
+                                                dropdownExpanded = false
+                                                currentOnItemsChange(currentItems.filterNot { it == item })
+                                            }
+                                            .padding(start = 3.dp, end = 10.dp, top = 7.dp, bottom = 7.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = stringResource(R.string.delete),
+                                            modifier = Modifier.size(15.dp),
+                                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

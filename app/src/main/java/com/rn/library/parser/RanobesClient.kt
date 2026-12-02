@@ -119,36 +119,67 @@ object RanobesClient {
             val html = fetchHtml(targetUrl)
                 ?: return@withContext Result.failure(Exception("Не удалось загрузить новеллу с Ranobes"))
 
-            val ogTitle = Regex("""<meta\s+property="og:title"\s+content="([^"]+)"""", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)
-                ?: Regex("""<h1\b[^>]*class=["'][^"']*title[^"']*["'][^>]*>([\s\S]*?)</h1>""", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)
-                ?: Regex("""<h1\b[^>]*>([\s\S]*?)</h1>""", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)
-            val title = ParserUtils.cleanText(ogTitle ?: "Ranobes Novel")
+            // Clean title before first '•' and strip "— Novel | Ranobes"
+            fun stripRanobesSuffix(raw: String): String {
+                return raw.replace(Regex("""\s*[—–-]\s*Novel\s*\|\s*Ranobes.*$""", RegexOption.IGNORE_CASE), "")
+                    .replace(Regex("""\s*\|\s*Ranobes.*$""", RegexOption.IGNORE_CASE), "")
+                    .trim()
+            }
+
+            val h1Match = Regex("""<h1\b[^>]*class=["'][^"']*title[^"']*["'][^>]*>([\s\S]*?)</h1>""", RegexOption.IGNORE_CASE).find(html)
+                ?: Regex("""<h1\b[^>]*>([\s\S]*?)</h1>""", RegexOption.IGNORE_CASE).find(html)
+            val h1Raw = h1Match?.groupValues?.get(1)
+            val h1MainRaw = h1Raw?.replace(Regex("""<span[^>]*class=["']subtitle["'][^>]*>[\s\S]*?</span>""", RegexOption.IGNORE_CASE), "")
+                ?.replace(Regex("""<[^>]+>"""), " ")
+                ?.replace("•", "")
+                ?.trim()
+
+            val ogTitleRaw = Regex("""<meta\s+property="og:title"\s+content="([^"]+)"""", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)
+                ?.let { stripRanobesSuffix(it) }
+            val titleTagRaw = Regex("""<title>(.*?)</title>""", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)
+                ?.let { stripRanobesSuffix(it) }.orEmpty()
+
+            val bulletSource = ogTitleRaw?.takeIf { it.isNotBlank() } ?: titleTagRaw
+            val bulletSegments = bulletSource.split("•").map { ParserUtils.cleanText(stripRanobesSuffix(it)) }.filter { it.isNotBlank() }
+
+            val title = ParserUtils.cleanText(
+                h1MainRaw?.takeIf { it.isNotBlank() }
+                    ?: bulletSegments.firstOrNull()
+                    ?: "Ranobes Novel"
+            )
 
             val altTitles = mutableListOf<String>()
-            val titleTag = Regex("""<title>(.*?)</title>""", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1).orEmpty()
-            if (titleTag.isNotBlank()) {
-                val segments = titleTag.split("•").map { ParserUtils.cleanText(it) }.filter { it.isNotBlank() }
-                for (seg in segments) {
-                    if (seg != title && !altTitles.contains(seg)) {
-                        altTitles.add(seg)
-                    }
+            fun addAlt(candidate: String) {
+                val clean = ParserUtils.cleanText(stripRanobesSuffix(candidate.replace(Regex("""\((?:old|new)\)""", RegexOption.IGNORE_CASE), "")))
+                if (clean.isNotBlank() && !clean.equals(title, ignoreCase = true) && altTitles.none { it.equals(clean, ignoreCase = true) }) {
+                    altTitles.add(clean)
                 }
+            }
+
+            for (seg in bulletSegments.drop(1)) {
+                addAlt(seg)
+            }
+            if (titleTagRaw.isNotBlank()) {
+                titleTagRaw.split("•").forEach { addAlt(it) }
             }
             val subtitleBlock = Regex("""<span class="subtitle">(.*?)</span>""", RegexOption.DOT_MATCHES_ALL).find(html)?.groupValues?.get(1)
             if (!subtitleBlock.isNullOrBlank()) {
-                val cleanedSubtitle = ParserUtils.cleanDescription(subtitleBlock)
+                val withBreaks = subtitleBlock
+                    .replace(Regex("""(?i)<(?:p|br|div)[^>]*>"""), "\n")
+                    .replace(Regex("""(?i)</(?:p|div)>"""), "\n")
+                val cleanedSubtitle = ParserUtils.cleanDescription(withBreaks)
                 for (line in cleanedSubtitle.lines()) {
-                    val clean = ParserUtils.cleanText(line.replace(Regex("""\((?:old|new)\)"""), ""))
-                    if (clean.isNotBlank() && clean != title && !altTitles.contains(clean)) {
-                        altTitles.add(clean)
-                    }
+                    addAlt(line)
                 }
             }
 
-            // Full description
-            val descBlock = Regex("""<div class="moreless__full">(.*?)</div>""", RegexOption.DOT_MATCHES_ALL).find(html)?.groupValues?.get(1)
+            // Full description (strip "Read more" / "Collapse" toggle link)
+            val rawDescBlock = Regex("""<div class="moreless__full">(.*?)</div>""", RegexOption.DOT_MATCHES_ALL).find(html)?.groupValues?.get(1)
                 ?: Regex("""<meta property="og:description" content="([^"]+)"""").find(html)?.groupValues?.get(1).orEmpty()
-            val cleanDesc = ParserUtils.cleanDescription(descBlock)
+            val descWithoutToggle = rawDescBlock
+                .replace(Regex("""<a[^>]*class=['"][^'"]*moreless__toggle[^'"]*['"][^>]*>[\s\S]*?</a>""", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""(?i)\bCollapse\s*$"""), "")
+            val cleanDesc = ParserUtils.cleanDescription(descWithoutToggle)
 
             // Cover
             val rawCover = Regex("""<meta property="og:image" content="([^"]+)"""").find(html)?.groupValues?.get(1)
@@ -160,31 +191,63 @@ object RanobesClient {
                 ?: Regex("""Authors:\s*<a[^>]*>([^<]+)</a>""").find(html)
             val author = ParserUtils.sanitizeAuthor(authorMatch?.groupValues?.get(1))
 
-            // Chapters: "Available: <span class="grey">3179 chapters" or "Total written: <a...3000+ chapters"
-            val chapters = Regex("""Available:\s*<span class="grey">(\d+)\s*chapters""", RegexOption.IGNORE_CASE)
+            // Chapters: prioritize "In original:" -> fallback to "Translated:" -> legacy selectors
+            val chapters = Regex("""In original:\s*(?:<[^>]+>)*\s*(\d+)\+?\s*chapters?""", RegexOption.IGNORE_CASE)
                 .find(html)?.groupValues?.get(1)?.toDoubleOrNull()
+                ?: Regex("""Translated:\s*(?:<[^>]+>)*\s*(\d+)\+?\s*chapters?""", RegexOption.IGNORE_CASE)
+                    .find(html)?.groupValues?.get(1)?.toDoubleOrNull()
+                ?: Regex("""Available:\s*<span class="grey">(\d+)\s*chapters""", RegexOption.IGNORE_CASE)
+                    .find(html)?.groupValues?.get(1)?.toDoubleOrNull()
                 ?: Regex("""Total written:\s*<a[^>]*>(\d+)\+?\s*chapters""", RegexOption.IGNORE_CASE)
                     .find(html)?.groupValues?.get(1)?.toDoubleOrNull()
                 ?: Regex("""<span itemprop="name">(\d+)\+?\s*chapters</span>""", RegexOption.IGNORE_CASE)
                     .find(html)?.groupValues?.get(1)?.toDoubleOrNull()
 
-            // Year
-            val year = Regex("""Ranobes\s*\((\d{4})\)""").find(html)?.groupValues?.get(1)?.toIntOrNull()
+            // Year: prioritize "Year of publishing:"
+            val year = Regex("""Year of publishing:\s*(?:<[^>]+>)*\s*(\d{4})""", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)?.toIntOrNull()
+                ?: Regex("""/tags/year/(\d{4})/""", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)?.toIntOrNull()
+                ?: Regex("""Ranobes\s*\((\d{4})\)""").find(html)?.groupValues?.get(1)?.toIntOrNull()
                 ?: Regex("""/uploads/posts/(\d{4})-""").find(html)?.groupValues?.get(1)?.toIntOrNull()
 
-            // Genres & Tags
+            // Genres & Tags (/tags/genre/ and /tags/events/, moving genre terms found in events into genres)
             val genres = mutableListOf<String>()
             val tags = mutableListOf<String>()
-            Regex("""<a href="[^"]*/tags/genre/[^"]*">([^<]+)</a>""").findAll(html).forEach { gMatch ->
+            Regex("""<a[^>]*href="[^"]*/tags/genre/[^"]*"[^>]*>([^<]+)</a>""", RegexOption.IGNORE_CASE).findAll(html).forEach { gMatch ->
                 val g = ParserUtils.cleanText(gMatch.groupValues[1])
-                if (g.isNotBlank() && !genres.contains(g)) {
+                if (g.isNotBlank() && genres.none { it.equals(g, ignoreCase = true) }) {
                     genres.add(g)
                 }
             }
-            Regex("""<a href="[^"]*/tags/(?!genre/)[^"]*">([^<]+)</a>""").findAll(html).forEach { tMatch ->
-                val t = ParserUtils.cleanText(tMatch.groupValues[1])
-                if (t.isNotBlank() && !tags.contains(t)) {
-                    tags.add(t)
+            val knownGenreTerms = setOf(
+                "action", "adventure", "comedy", "drama", "fantasy", "horror", "mystery",
+                "psychological", "romance", "sci-fi", "scifi", "sci-fantasy", "science fiction",
+                "slice of life", "supernatural", "thriller", "tragedy", "mecha", "seinen",
+                "shounen", "shoujo", "josei", "martial arts", "historical", "harem", "ecchi",
+                "sports", "school life", "litrpg", "xuanhuan", "xianxia", "wuxia", "isekai"
+            )
+            Regex("""<a[^>]*href="[^"]*/tags/events/[^"]*"[^>]*>([^<]+)</a>""", RegexOption.IGNORE_CASE).findAll(html).forEach { tMatch ->
+                val item = ParserUtils.cleanText(tMatch.groupValues[1])
+                if (item.isBlank()) return@forEach
+                val lower = item.lowercase()
+                if (genres.any { it.equals(item, ignoreCase = true) }) {
+                    return@forEach
+                }
+                if (knownGenreTerms.contains(lower)) {
+                    genres.add(item)
+                } else if (tags.none { it.equals(item, ignoreCase = true) }) {
+                    tags.add(item)
+                }
+            }
+            if (tags.isEmpty()) {
+                val kwMeta = Regex("""<meta\s+itemprop="keywords"\s+content="([^"]+)"""", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)
+                kwMeta?.split(",")?.forEach { raw ->
+                    val item = ParserUtils.cleanText(raw)
+                    if (item.isBlank() || genres.any { it.equals(item, ignoreCase = true) }) return@forEach
+                    if (knownGenreTerms.contains(item.lowercase())) {
+                        genres.add(item)
+                    } else if (tags.none { it.equals(item, ignoreCase = true) }) {
+                        tags.add(item)
+                    }
                 }
             }
 

@@ -1,4 +1,4 @@
-package com.rn.library.util
+﻿package com.rn.library.util
 
 import android.app.Activity
 import android.content.ActivityNotFoundException

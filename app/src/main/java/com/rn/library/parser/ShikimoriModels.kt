@@ -60,7 +60,7 @@ object ParserUtils {
     fun cleanDescription(raw: String): String {
         if (raw.isBlank()) return ""
 
-        var text = raw
+        var text = raw.take(50_000)
 
         // Decode common HTML entities
         text = text.replace("&nbsp;", " ")
@@ -99,8 +99,18 @@ object ParserUtils {
         text = text.replace(Regex("""(?i)<br\s*/?>"""), "\n")
             .replace(Regex("""(?i)</p>"""), "\n\n")
 
-        // Strip remaining HTML tags
-        text = text.replace(Regex("""<[^>]+>"""), "")
+        // Strip remaining HTML tags linearly without ReDoS risk
+        val sb = java.lang.StringBuilder(text.length)
+        var inTag = false
+        for (i in 0 until text.length) {
+            val ch = text[i]
+            when {
+                ch == '<' -> inTag = true
+                ch == '>' && inTag -> inTag = false
+                !inTag -> sb.append(ch)
+            }
+        }
+        text = sb.toString()
 
         // Strip BBCode like [b], [/b], [i], [spoiler], [url=...], etc.
         text = text.replace(Regex("""\[/?[a-zA-Z0-9_\-]+(=[^\]]+)?\]"""), "")
@@ -150,6 +160,108 @@ object ParserUtils {
         text = text.replace("\\", "")
 
         return if (text.trim().equals("null", ignoreCase = true)) "" else text.trim()
+    }
+
+    /**
+     * Strips author attributions like "by Author", "(by Author)", "- by Author", "от Автора"
+     * from novel titles and alternative titles without harming legitimate book titles.
+     */
+    fun stripAuthorFromTitle(raw: String?, author: String? = null): String {
+        var text = cleanText(raw)
+        if (text.isBlank()) return ""
+
+        // 1. Parenthetical / bracketed author attributions anywhere in the string
+        text = text.replace(
+            Regex("""\s*\(\s*(?:written\s+by|by|автор(?:ом)?|от)\s*:?\s+[^)]+\)""", RegexOption.IGNORE_CASE),
+            ""
+        )
+        text = text.replace(
+            Regex("""\s*\[\s*(?:written\s+by|by|автор(?:ом)?|от)\s*:?\s+[^\]]+\]""", RegexOption.IGNORE_CASE),
+            ""
+        )
+
+        // 2. Separator + explicit author prefix at the end
+        text = text.replace(
+            Regex("""\s*(?:[-–—|•:/]+)\s*(?:written\s+by|by|автор(?:ом)?)\s*:?\s+.+$""", RegexOption.IGNORE_CASE),
+            ""
+        )
+        text = text.replace(
+            Regex("""\s+\bwritten\s+by\s*:?\s+.+$""", RegexOption.IGNORE_CASE),
+            ""
+        )
+
+        // 3. Trailing "by <known author>" / "от <known author>" / "- <known author>"
+        val cleanAuth = cleanText(author)
+        if (cleanAuth.isNotBlank()) {
+            val authorCandidates = (listOf(cleanAuth) + cleanAuth.split(",", ";", "&", "/")
+                .map { it.trim() }
+                .filter { it.length >= 2 })
+                .distinct()
+            for (cand in authorCandidates) {
+                val esc = Regex.escape(cand)
+                text = text.replace(
+                    Regex("""(?:\s*[-–—|•:,]?\s*(?:by|от|автор(?:ом)?)\s*:?|\s*[-–—|•/]\s*)\s*$esc\s*$""", RegexOption.IGNORE_CASE),
+                    ""
+                )
+            }
+            val normAuth = cleanAuth.lowercase().replace(Regex("""[^\p{L}\p{Nd}]+"""), "")
+            if (normAuth.length >= 2) {
+                val byTailMatch = Regex("""^(.+?)\s+[-–—|•:,]?\s*(?:by|от)\s*:?\s+(.+)$""", RegexOption.IGNORE_CASE).find(text)
+                if (byTailMatch != null) {
+                    val head = byTailMatch.groupValues[1].trim()
+                    val tail = byTailMatch.groupValues[2].trim()
+                    val normTail = tail.lowercase().replace(Regex("""[^\p{L}\p{Nd}]+"""), "")
+                    if (head.isNotBlank() && normTail.isNotBlank() &&
+                        (normTail == normAuth ||
+                            (normAuth.length >= 4 && normTail.length >= 4 &&
+                                (normTail.contains(normAuth) || normAuth.contains(normTail))))
+                    ) {
+                        text = head
+                    }
+                }
+            }
+        }
+
+        // 4. Fallback when author isn't supplied: strip trailing "by <handle/digits>" or "by <MultiWord Author Name>"
+        val unauthoredBy = Regex("""^(.{3,}?)\s+\bby\s+(@?[A-Za-zА-Яа-яЁё0-9_.\-]{2,}(?:\s+[A-Za-zА-Яа-яЁё0-9_.\-]+){0,3})$""", RegexOption.IGNORE_CASE)
+            .find(text)
+        if (unauthoredBy != null) {
+            val head = unauthoredBy.groupValues[1].trim()
+            val tail = unauthoredBy.groupValues[2].trim()
+            val words = tail.split(Regex("""\s+""")).filter { it.isNotBlank() }
+            val firstWord = words.firstOrNull()?.lowercase().orEmpty()
+            val stopWords = setOf(
+                "a", "an", "the", "my", "your", "his", "her", "its", "our", "their",
+                "me", "you", "him", "us", "them", "one", "two", "step", "side",
+                "day", "night", "hand", "law", "design", "chance", "fate", "fire",
+                "blood", "light", "dark", "darkness", "shadow", "moonlight", "starlight",
+                "magic", "sword", "steel", "force", "nature", "choice", "mistake",
+                "default", "accident", "birth", "name", "heart", "proxy", "now", "all"
+            )
+            val looksLikeHandle = tail.startsWith("@") || tail.any { it.isDigit() || it == '_' }
+            val looksLikeMultiWordAuthor = words.size >= 2 &&
+                words.all { it.firstOrNull()?.isUpperCase() == true } &&
+                firstWord !in stopWords
+            if (head.isNotBlank() && (looksLikeHandle || looksLikeMultiWordAuthor)) {
+                text = head
+            }
+        }
+
+        return text.trim('-', '–', '—', '|', '•', ':', ',', ' ').trim()
+    }
+
+    /**
+     * Applies [stripAuthorFromTitle] to [ParsedWorkMetadata.title] and [ParsedWorkMetadata.alternativeTitles]
+     * for ranobe/book works.
+     */
+    fun stripAuthorFromBookMetadata(meta: ParsedWorkMetadata): ParsedWorkMetadata {
+        if (meta.type != WorkType.BOOK) return meta
+        val cleanMain = stripAuthorFromTitle(meta.title, meta.author).ifBlank { cleanText(meta.title) }
+        val cleanAlts = meta.alternativeTitles
+            .map { stripAuthorFromTitle(it, meta.author) }
+            .filter { it.isNotBlank() && !it.equals(cleanMain, ignoreCase = true) }
+            .distinctBy { it.lowercase() }
+        return meta.copy(title = cleanMain, alternativeTitles = cleanAlts)
     }
 
     /**

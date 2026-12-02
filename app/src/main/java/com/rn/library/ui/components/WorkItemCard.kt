@@ -1,4 +1,4 @@
-package com.rn.library.ui.components
+﻿package com.rn.library.ui.components
 
 import android.os.Build
 import androidx.compose.foundation.ExperimentalFoundationApi

@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.provider.DocumentsContract
 import android.os.Environment
 import android.provider.OpenableColumns
@@ -11,6 +12,8 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.time.LocalDate
@@ -28,6 +31,7 @@ data class BookImportResult(
 )
 
 class WorkRepository(val context: Context) {
+    private val dbHelper = LibraryDatabaseHelper.getInstance(context)
     private val activityDeltaLog = ActivityDeltaLog(context)
 
     private data class TreeDocument(
@@ -47,23 +51,7 @@ class WorkRepository(val context: Context) {
         }
 
     fun getAllWorks(): List<Work> {
-        val works = mutableListOf<Work>()
-        val files = worksDirectory.listFiles { _, name -> name.endsWith(".md") }
-        files?.forEach { file ->
-            try {
-                val work = parseMarkdownFile(file)
-                work?.let { parsed ->
-                    val withCovers = persistWorkCovers(parsed)
-                    if (withCovers != parsed) {
-                        saveWork(withCovers, preserveUpdatedAt = true, recordActivity = false)
-                    }
-                    works.add(withCovers)
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
-        }
-        return works
+        return dbHelper.getAllWorks()
     }
 
     /** Копирует обложку из пикера в каталог приложения и возвращает абсолютный путь к файлу. */
@@ -76,7 +64,7 @@ class WorkRepository(val context: Context) {
             try {
                 val baseDir = context.getExternalFilesDir(null) ?: context.filesDir
                 val coversDir = File(baseDir, "covers").apply { mkdirs() }
-                val outputFile = File(coversDir, "${workId}_$index.jpg")
+                val outputFile = File(coversDir, "${workId}_$index.webp")
 
                 val upgradedUrl = ParserUtils.upgradeCoverUrl(imageUrl)
                 val urlsToTry = if (!upgradedUrl.isNullOrBlank() && upgradedUrl != imageUrl) {
@@ -202,7 +190,7 @@ class WorkRepository(val context: Context) {
         return try {
             val baseDir = context.getExternalFilesDir(null) ?: context.filesDir
             val coversDir = File(baseDir, "covers").apply { mkdirs() }
-            val outputFile = File(coversDir, "${workId}_$index.jpg")
+            val outputFile = File(coversDir, "${workId}_$index.webp")
             val compressed = compressImage(uri, context)
             if (compressed != null) {
                 FileOutputStream(outputFile).use { it.write(compressed) }
@@ -220,8 +208,7 @@ class WorkRepository(val context: Context) {
     fun loadActivityEvents(): List<ActivityDeltaEvent> = activityDeltaLog.loadEvents()
 
     fun getWorkById(workId: String): Work? {
-        val file = File(worksDirectory, "$workId.md")
-        return if (file.exists()) parseMarkdownFile(file) else null
+        return dbHelper.getWorkById(workId)
     }
 
     /** Прирост единиц прогресса между сохранённым и новым состоянием произведения. */
@@ -306,21 +293,18 @@ class WorkRepository(val context: Context) {
     ): Boolean {
         return try {
             val workWithPersistedCovers = persistWorkCovers(work)
-            val filename = "${workWithPersistedCovers.id}.md"
-            val file = File(worksDirectory, filename)
-            val previous = if (file.exists()) parseMarkdownFile(file) else null
+            val previous = dbHelper.getWorkById(workWithPersistedCovers.id)
             val now = System.currentTimeMillis()
             val workWithTimestamp = if (preserveUpdatedAt && workWithPersistedCovers.updatedAt != null) {
                 workWithPersistedCovers
             } else {
                 workWithPersistedCovers.copy(updatedAt = now)
             }
-            val content = workToMarkdown(workWithTimestamp)
-            file.writeText(content)
-            if (recordActivity) {
+            val success = dbHelper.insertOrReplaceWork(workWithTimestamp)
+            if (success && recordActivity) {
                 recordProgressDelta(previous, workWithTimestamp)
             }
-            true
+            success
         } catch (e: Exception) {
             e.printStackTrace()
             false
@@ -364,13 +348,57 @@ class WorkRepository(val context: Context) {
     }
 
     fun deleteWork(workId: String): Boolean {
-        return try {
-            val file = File(worksDirectory, "$workId.md")
-            file.delete()
-        } catch (e: Exception) {
-            e.printStackTrace()
-            false
+        val work = dbHelper.getWorkById(workId)
+        val deleted = dbHelper.deleteWork(workId)
+        if (deleted && work != null) {
+            try {
+                work.allCoverPaths().forEach { path ->
+                    val file = File(path)
+                    if (file.exists() && file.isFile && (file.absolutePath.contains("/covers/") || file.name.startsWith(workId))) {
+                        file.delete()
+                    }
+                }
+            } catch (_: Exception) {}
+
+            try {
+                val linkPath = work.link
+                if (!linkPath.isNullOrBlank() && linkPath.contains("/imported_books/")) {
+                    val bookFile = File(linkPath)
+                    if (bookFile.exists() && bookFile.isFile) {
+                        bookFile.delete()
+                    }
+                }
+            } catch (_: Exception) {}
         }
+        return deleted
+    }
+
+    /** Очищает осиротевшие файлы импортированных книг и временные файлы, не связанные ни с одним произведением. */
+    fun cleanOrphanedFiles() {
+        try {
+            val allWorks = dbHelper.getAllWorks()
+            val usedPaths = HashSet<String>()
+            allWorks.forEach { w ->
+                w.allCoverPaths().forEach { usedPaths.add(File(it).absolutePath) }
+                w.link?.let { usedPaths.add(File(it).absolutePath) }
+                w.link2?.let { usedPaths.add(File(it).absolutePath) }
+            }
+
+            val importedBooksDir = File(context.filesDir, "imported_books")
+            if (importedBooksDir.exists() && importedBooksDir.isDirectory) {
+                importedBooksDir.listFiles()?.forEach { file ->
+                    if (file.isFile && !usedPaths.contains(file.absolutePath)) {
+                        file.delete()
+                    }
+                }
+            }
+
+            context.cacheDir.listFiles()?.forEach { file ->
+                if (file.isFile && (file.name.startsWith("tmp_") || file.name.endsWith(".tmp") || file.name.endsWith(".bin"))) {
+                    file.delete()
+                }
+            }
+        } catch (_: Exception) {}
     }
 
     private data class ExportCoverHints(
@@ -770,13 +798,17 @@ class WorkRepository(val context: Context) {
                 }
                 if (fb2Entry == null) return null
                 val fb2Temp = File(context.cacheDir, "tmp_fb2_${UUID.randomUUID()}.fb2")
-                zip.getInputStream(fb2Entry).use { input ->
-                    FileOutputStream(fb2Temp).use { output -> input.copyTo(output) }
-                }
                 try {
+                    zip.getInputStream(fb2Entry).use { input ->
+                        FileOutputStream(fb2Temp).use { output ->
+                            copyToWithLimit(input, output, 30 * 1024 * 1024L)
+                        }
+                    }
                     BookFormatImporter.fromFb2(fb2Temp)
                 } finally {
-                    fb2Temp.delete()
+                    if (fb2Temp.exists()) {
+                        fb2Temp.delete()
+                    }
                 }
             }
         } catch (_: Exception) {
@@ -1058,11 +1090,18 @@ class WorkRepository(val context: Context) {
             treeUri,
             DocumentsContract.getTreeDocumentId(treeUri)
         )
+        val visitedDocIds = HashSet<String>()
+        val maxDepth = 10
+        val maxFiles = 20_000
 
-        fun walk(parentUri: Uri, relativePath: String) {
+        fun walk(parentUri: Uri, relativePath: String, depth: Int = 0) {
+            if (depth > maxDepth || result.size >= maxFiles) return
+            val parentDocId = DocumentsContract.getDocumentId(parentUri) ?: return
+            if (!visitedDocIds.add(parentDocId)) return // Защита от циклических ссылок
+
             val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
                 parentUri,
-                DocumentsContract.getDocumentId(parentUri)
+                parentDocId
             )
             context.contentResolver.query(
                 childrenUri,
@@ -1078,7 +1117,7 @@ class WorkRepository(val context: Context) {
                 val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
                 val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
                 val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
-                while (cursor.moveToNext()) {
+                while (cursor.moveToNext() && result.size < maxFiles) {
                     if (idIdx < 0 || nameIdx < 0 || mimeIdx < 0) continue
                     val docId = cursor.getString(idIdx) ?: continue
                     val name = cursor.getString(nameIdx) ?: continue
@@ -1086,7 +1125,7 @@ class WorkRepository(val context: Context) {
                     val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
                     if (DocumentsContract.Document.MIME_TYPE_DIR == mime) {
                         val nextPath = if (relativePath.isBlank()) name else "$relativePath/$name"
-                        walk(docUri, nextPath)
+                        walk(docUri, nextPath, depth + 1)
                     } else {
                         result += TreeDocument(
                             uri = docUri,
@@ -1098,7 +1137,7 @@ class WorkRepository(val context: Context) {
             }
         }
 
-        walk(rootDocumentUri, "")
+        walk(rootDocumentUri, "", 0)
         return result
     }
 
@@ -1125,13 +1164,26 @@ class WorkRepository(val context: Context) {
         }
     }
 
+    private fun webpCompressFormat(): Bitmap.CompressFormat {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Bitmap.CompressFormat.WEBP_LOSSY
+        } else {
+            @Suppress("DEPRECATION")
+            Bitmap.CompressFormat.WEBP
+        }
+    }
+
     private fun copyCoverFromDocument(context: Context, uri: Uri, workId: String, index: Int): String? {
         return try {
+            val scheme = uri.scheme?.lowercase(Locale.ROOT)
+            if (scheme == "file") return null // Защита от утечки приватных файлов
+            if (scheme == "content" && uri.authority == "${context.packageName}.fileprovider") return null
+
             val baseDir = context.getExternalFilesDir(null) ?: context.filesDir
             val coversDir = File(baseDir, "covers").apply { mkdirs() }
             val imageFile = File(coversDir, "${workId}_$index.jpg")
             context.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(imageFile).use { output -> input.copyTo(output) }
+                FileOutputStream(imageFile).use { output -> copyToWithLimit(input, output, 15 * 1024 * 1024L) }
             } ?: return null
             imageFile.absolutePath
         } catch (_: Exception) {
@@ -1145,7 +1197,7 @@ class WorkRepository(val context: Context) {
             val coversDir = File(baseDir, "covers").apply { mkdirs() }
             val imageFile = File(coversDir, "${workId}_$index.jpg")
             FileInputStream(source).use { input ->
-                FileOutputStream(imageFile).use { output -> input.copyTo(output) }
+                FileOutputStream(imageFile).use { output -> copyToWithLimit(input, output, 15 * 1024 * 1024L) }
             }
             imageFile.absolutePath
         } catch (_: Exception) {
@@ -1278,10 +1330,8 @@ class WorkRepository(val context: Context) {
             }
 
             val usedExportNames = mutableSetOf<String>()
-            val sourceFiles = worksDirectory.listFiles { _, name -> name.endsWith(".md") }
-            sourceFiles?.forEach { sourceFile ->
-                val work = parseMarkdownFile(sourceFile)
-                if (work != null) {
+            val works = getAllWorks()
+            works.forEach { work ->
                     val targetDir = when (work.type) {
                         WorkType.BOOK -> booksDir
                         WorkType.ANIME -> animeDir
@@ -1321,7 +1371,6 @@ class WorkRepository(val context: Context) {
                         ),
                     )
                     destFile.writeText(exportMarkdown)
-                }
             }
 
             val statsFile = File(exportDir, ActivityDeltaLog.EXPORT_FILENAME)
@@ -1357,7 +1406,8 @@ class WorkRepository(val context: Context) {
             val coverFiles = coversDir.listFiles { _, name ->
                 name.endsWith(".jpg", ignoreCase = true) ||
                         name.endsWith(".jpeg", ignoreCase = true) ||
-                        name.endsWith(".png", ignoreCase = true)
+                        name.endsWith(".png", ignoreCase = true) ||
+                        name.endsWith(".webp", ignoreCase = true)
             }
 
             coverFiles?.forEach { coverFile ->
@@ -1384,13 +1434,13 @@ class WorkRepository(val context: Context) {
 
     /**
      * Оптимизирует скачанную обложку: масштабирует до оптимальных размеров (макс 1200x1800),
-     * пережимает в чистый JPEG высокого качества (88%), удаляя мусорные метаданные и снижая размер файла.
+     * пережимает в чистый WebP высокого качества (80%), удаляя мусорные метаданные и снижая размер файла.
      */
     private fun optimizeCoverFile(
         file: File,
         maxWidth: Int = 1200,
         maxHeight: Int = 1800,
-        quality: Int = 88
+        quality: Int = 80
     ): Boolean {
         return try {
             if (!file.exists() || file.length() == 0L) return false
@@ -1429,7 +1479,7 @@ class WorkRepository(val context: Context) {
 
             val tempFile = File(file.parentFile, "${file.name}.tmp")
             FileOutputStream(tempFile).use { out ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                bitmap.compress(webpCompressFormat(), quality, out)
             }
             bitmap.recycle()
 
@@ -1455,7 +1505,7 @@ class WorkRepository(val context: Context) {
         context: Context,
         maxWidth: Int = 1024,
         maxHeight: Int = 1024,
-        quality: Int = 85
+        quality: Int = 80
     ): ByteArray? {
         return try {
             if (!imageFile.exists()) return null
@@ -1501,9 +1551,9 @@ class WorkRepository(val context: Context) {
                 bitmap = Bitmap.createScaledBitmap(bitmap, newWidth, newHeight, true)
             }
 
-            // Сжимаем в JPEG
+            // Сжимаем в WebP
             val outputStream = ByteArrayOutputStream()
-            bitmap.compress(Bitmap.CompressFormat.JPEG, quality, outputStream)
+            bitmap.compress(webpCompressFormat(), quality, outputStream)
             bitmap.recycle()
 
             outputStream.toByteArray()
@@ -1511,6 +1561,21 @@ class WorkRepository(val context: Context) {
             e.printStackTrace()
             null
         }
+    }
+
+    private fun copyToWithLimit(input: InputStream, output: OutputStream, maxBytes: Long): Long {
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var bytesCopied = 0L
+        var bytes = input.read(buffer)
+        while (bytes >= 0) {
+            bytesCopied += bytes
+            if (bytesCopied > maxBytes) {
+                throw IllegalStateException("Размер превышает лимит $maxBytes байт")
+            }
+            output.write(buffer, 0, bytes)
+            bytes = input.read(buffer)
+        }
+        return bytesCopied
     }
 
     /**
@@ -1521,17 +1586,35 @@ class WorkRepository(val context: Context) {
         context: Context,
         maxWidth: Int = 1024,
         maxHeight: Int = 1024,
-        quality: Int = 85
+        quality: Int = 80
     ): ByteArray? {
         return try {
-            val inputStream = context.contentResolver.openInputStream(uri) ?: return null
+            val scheme = uri.scheme?.lowercase(Locale.ROOT)
+            if (scheme == "file") return null // Защита от прямого доступа к файловой системе через Uri
+            if (scheme == "content" && uri.authority == "${context.packageName}.fileprovider") return null
+
+            // Считываем байты один раз с лимитом размера (15 МБ) для защиты от DoS/OOM и TOCTOU
+            val rawBytes = context.contentResolver.openInputStream(uri)?.use { stream ->
+                val buffer = ByteArray(8192)
+                val baos = ByteArrayOutputStream()
+                var total = 0L
+                val maxAllowed = 15 * 1024 * 1024L
+                var read = stream.read(buffer)
+                while (read != -1) {
+                    total += read
+                    if (total > maxAllowed) return null
+                    baos.write(buffer, 0, read)
+                    read = stream.read(buffer)
+                }
+                baos.toByteArray()
+            } ?: return null
 
             // Загружаем изображение с уменьшенным разрешением для экономии памяти
             val options = BitmapFactory.Options().apply {
                 inJustDecodeBounds = true
             }
-            BitmapFactory.decodeStream(inputStream, null, options)
-            inputStream.close()
+            BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, options)
+            if (options.outWidth <= 0 || options.outHeight <= 0) return null
 
             // Вычисляем коэффициент масштабирования
             val scale = minOf(
@@ -1554,10 +1637,7 @@ class WorkRepository(val context: Context) {
                 }
             }
 
-            val inputStream2 = context.contentResolver.openInputStream(uri) ?: return null
-            var bitmap = BitmapFactory.decodeStream(inputStream2, null, scaledOptions)
-            inputStream2.close()
-
+            var bitmap = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, scaledOptions)
             if (bitmap == null) return null
 
             // Дополнительное масштабирование, если нужно
@@ -1571,9 +1651,9 @@ class WorkRepository(val context: Context) {
                 bitmap = Bitmap.createScaledBitmap(bitmap, newWidth, newHeight, true)
             }
 
-            // Сжимаем в JPEG
+            // Сжимаем в WebP
             val outputStream = ByteArrayOutputStream()
-            bitmap.compress(Bitmap.CompressFormat.JPEG, quality, outputStream)
+            bitmap.compress(webpCompressFormat(), quality, outputStream)
             bitmap.recycle()
 
             outputStream.toByteArray()

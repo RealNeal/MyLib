@@ -260,8 +260,12 @@ private fun unitPrefixLabel(type: WorkType): String = when (type) {
     WorkType.SERIES, WorkType.ANIME -> stringResource(R.string.season_unit_prefix)
 }
 
-fun buildDefaultUnits(count: Int, prefix: String): List<UnitProgress> =
-    (1..count).map { index -> UnitProgress(unitName = "$prefix $index", completed = 0.0, total = null) }
+const val MAX_PROGRESS_UNITS = 10_000
+
+fun buildDefaultUnits(count: Int, prefix: String): List<UnitProgress> {
+    val safeCount = count.coerceIn(0, MAX_PROGRESS_UNITS)
+    return (1..safeCount).map { index -> UnitProgress(unitName = "$prefix $index", completed = 0.0, total = null) }
+}
 
 private fun formatUnitNumber(value: Double): String =
     if (value % 1.0 == 0.0) value.toInt().toString() else value.toString().trimEnd('0').trimEnd('.')

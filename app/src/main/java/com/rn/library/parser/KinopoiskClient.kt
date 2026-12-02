@@ -11,7 +11,7 @@ import java.net.URLEncoder
 
 object KinopoiskClient {
     private const val API_BASE = "https://kinopoiskapiunofficial.tech/api"
-    private const val API_KEY = "e30ffed0-76ab-4dd6-b41f-4c9da2b2735b"
+    private val API_KEY: String get() = com.rn.library.BuildConfig.KINOPOISK_API_KEY
     private const val USER_AGENT = "MyLibraryApp/2.7 (Android; github.com/RealNeal/MyLib)"
 
     fun isKinopoiskUrl(url: String): Boolean {
@@ -93,13 +93,40 @@ object KinopoiskClient {
                 altTitles.add(nameEn)
             }
 
-            val desc = json.optNonEmptyString("description")
+            val rawDesc = json.optNonEmptyString("description")
                 ?: json.optNonEmptyString("shortDescription").orEmpty()
+            val desc = ParserUtils.cleanDescription(rawDesc)
 
             val year = json.optInt("year").takeIf { it > 0 }
             val isSerial = json.optBoolean("serial", false)
             val seriesType = if (isSerial) SeriesType.TV_SERIES else SeriesType.FILM
             val targetType = WorkType.SERIES
+
+            var seasonsCount: Double? = null
+            var episodesCount: Double? = null
+            if (isSerial) {
+                try {
+                    val seasonsJson = fetchJson("$API_BASE/v2.2/films/$filmId/seasons")
+                    if (seasonsJson != null) {
+                        val totalSeasons = seasonsJson.optInt("total").takeIf { it > 0 }
+                        val items = seasonsJson.optJSONArray("items")
+                        var totalEp = 0
+                        var maxSeasonNum = 0
+                        if (items != null) {
+                            for (si in 0 until items.length()) {
+                                val sObj = items.optJSONObject(si) ?: continue
+                                val sNum = sObj.optInt("number", 0)
+                                if (sNum > maxSeasonNum) maxSeasonNum = sNum
+                                val epsArr = sObj.optJSONArray("episodes")
+                                if (epsArr != null) totalEp += epsArr.length()
+                            }
+                        }
+                        val resolvedSeasons = totalSeasons ?: maxSeasonNum.takeIf { it > 0 }
+                        seasonsCount = resolvedSeasons?.toDouble()
+                        episodesCount = totalEp.takeIf { it > 0 }?.toDouble()
+                    }
+                } catch (_: Exception) {}
+            }
 
             val posterUrl = json.optString("posterUrl").takeIf { it.isNotBlank() && !it.contains("no-poster") }
                 ?: json.optString("coverUrl").takeIf { it.isNotBlank() }
@@ -121,10 +148,12 @@ object KinopoiskClient {
                 ParsedWorkMetadata(
                     title = primaryTitle,
                     alternativeTitles = altTitles.distinct(),
-                    description = desc.trim(),
+                    description = desc,
                     type = targetType,
                     seriesType = seriesType,
                     year = year,
+                    episodes = episodesCount,
+                    volumes = seasonsCount,
                     coverUrl = posterUrl,
                     genres = ParserUtils.normalizeChips(genres),
                     link = webUrl,

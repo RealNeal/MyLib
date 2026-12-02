@@ -90,9 +90,9 @@ object RemangaClient {
 
     suspend fun fetchDetails(dir: String): Result<ParsedWorkMetadata> = withContext(Dispatchers.IO) {
         try {
-            val url = "$API_BASE/titles/$dir/"
+            val url = "$API_BASE/v2/titles/$dir/"
             val json = fetchJson(url) ?: return@withContext Result.failure(Exception("Пустой ответ от Remanga"))
-            val content = json.optJSONObject("content") ?: return@withContext Result.failure(Exception("Данные не найдены"))
+            val content = json.optJSONObject("content") ?: json
 
             val mainName = ParserUtils.cleanText(content.optNonEmptyString("main_name"))
             val secondaryName = ParserUtils.cleanText(content.optNonEmptyString("secondary_name"))
@@ -168,18 +168,38 @@ object RemangaClient {
             // Parse actual author from creators (Type 1 is Author, Type 4 is Artist)
             // Translation teams in "publishers" must NOT be treated as authors
             var authorName: String? = null
-            val creatorsObj = content.optJSONObject("creators")
-            if (creatorsObj != null) {
-                val authorsArr = creatorsObj.optJSONArray("1")
-                if (authorsArr != null && authorsArr.length() > 0) {
-                    val rawA = authorsArr.optJSONObject(0)?.optNonEmptyString("name")
-                    authorName = ParserUtils.sanitizeAuthor(rawA)
+            val creatorsArr = content.optJSONArray("creators")
+            if (creatorsArr != null) {
+                for (i in 0 until creatorsArr.length()) {
+                    val cObj = creatorsArr.optJSONObject(i) ?: continue
+                    if (cObj.optInt("type") == 1) {
+                        authorName = ParserUtils.sanitizeAuthor(cObj.optNonEmptyString("name"))
+                        if (authorName != null) break
+                    }
                 }
                 if (authorName == null) {
-                    val artistsArr = creatorsObj.optJSONArray("4")
-                    if (artistsArr != null && artistsArr.length() > 0) {
-                        val rawArt = artistsArr.optJSONObject(0)?.optNonEmptyString("name")
-                        authorName = ParserUtils.sanitizeAuthor(rawArt)
+                    for (i in 0 until creatorsArr.length()) {
+                        val cObj = creatorsArr.optJSONObject(i) ?: continue
+                        if (cObj.optInt("type") == 4) {
+                            authorName = ParserUtils.sanitizeAuthor(cObj.optNonEmptyString("name"))
+                            if (authorName != null) break
+                        }
+                    }
+                }
+            } else {
+                val creatorsObj = content.optJSONObject("creators")
+                if (creatorsObj != null) {
+                    val authorsArr = creatorsObj.optJSONArray("1")
+                    if (authorsArr != null && authorsArr.length() > 0) {
+                        val rawA = authorsArr.optJSONObject(0)?.optNonEmptyString("name")
+                        authorName = ParserUtils.sanitizeAuthor(rawA)
+                    }
+                    if (authorName == null) {
+                        val artistsArr = creatorsObj.optJSONArray("4")
+                        if (artistsArr != null && artistsArr.length() > 0) {
+                            val rawArt = artistsArr.optJSONObject(0)?.optNonEmptyString("name")
+                            authorName = ParserUtils.sanitizeAuthor(rawArt)
+                        }
                     }
                 }
             }

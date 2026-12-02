@@ -80,8 +80,15 @@ object CloudflareBypasser {
             return false
         }
 
-        // 3. Короткие страницы редиректов защиты
-        return lower.contains("enable javascript and cookies to continue") ||
+        // 3. Короткие страницы редиректов защиты и AWS WAF challenge (IMDb HTTP 202)
+        val isAwsWafChallenge = html.length < 20_000 &&
+                !lower.contains("application/ld+json") &&
+                (lower.contains("awswaf") ||
+                        lower.contains("window.gokuprops") ||
+                        (lower.contains("challenge.js") && lower.contains("token.awswaf")))
+
+        return isAwsWafChallenge ||
+                lower.contains("enable javascript and cookies to continue") ||
                 (lower.contains("browser_check=") && html.length < 3000) ||
                 (lower.contains("check.ddos-guard.net") && html.length < 3000) ||
                 (lower.contains("id=\"cf-wrapper\"") && lower.contains("ray id:"))
@@ -197,6 +204,7 @@ object CloudflareBypasser {
                             if (verificationDialog?.isShowing == true) {
                                 verificationDialog?.dismiss()
                             }
+                            webView.clearCache(true)
                             webView.stopLoading()
                             (webView.parent as? ViewGroup)?.removeView(webView)
                             webView.destroy()
@@ -207,7 +215,9 @@ object CloudflareBypasser {
 
                 val timeoutRunnable = Runnable {
                     try {
+                        var evaluated = false
                         webView.evaluateJavascript("document.documentElement.outerHTML") { htmlRaw ->
+                            evaluated = true
                             val html = parseJsString(htmlRaw)
                             if (html.isNotBlank() && !isCloudflareChallenge(html)) {
                                 finish(html)
@@ -215,11 +225,19 @@ object CloudflareBypasser {
                                 finish(null)
                             }
                         }
+                        // Если JS-поток страницы заблокирован (бесконечный цикл), принудительно завершаем через 1.5 сек
+                        handler.postDelayed({
+                            if (!evaluated) {
+                                finish(null)
+                            }
+                        }, 1500)
                     } catch (_: Exception) {
                         finish(null)
                     }
                 }
                 handler.postDelayed(timeoutRunnable, timeoutMs)
+                // Жесткий дедлайн на случай полного зависания WebView
+                handler.postDelayed({ finish(null) }, timeoutMs + 3000)
 
                 // Если через 2.5 сек защита требует ввода капчи — показываем диалог поверх экрана
                 val showIfChallengeRunnable = Runnable {
@@ -295,7 +313,8 @@ object CloudflareBypasser {
                     webView.settings.apply {
                         javaScriptEnabled = true
                         domStorageEnabled = true
-                        databaseEnabled = true
+                        databaseEnabled = false
+                        cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
                         useWideViewPort = true
                         loadWithOverviewMode = true
                         javaScriptCanOpenWindowsAutomatically = true

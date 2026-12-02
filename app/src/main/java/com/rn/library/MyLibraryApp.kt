@@ -1,4 +1,4 @@
-package com.rn.library
+﻿package com.rn.library
 
 import android.app.Activity
 import android.app.Application
@@ -8,6 +8,7 @@ import com.rn.library.update.UpdateNotifier
 
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import coil.disk.DiskCache
 import okhttp3.OkHttpClient
 
 class MyLibraryApp : Application(), ImageLoaderFactory {
@@ -55,6 +56,12 @@ class MyLibraryApp : Application(), ImageLoaderFactory {
 
         return ImageLoader.Builder(this)
             .okHttpClient(okHttpClient)
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(cacheDir.resolve("image_cache"))
+                    .maxSizeBytes(15L * 1024 * 1024) // 15 МБ лимит дискового кэша обложек вместо 250 МБ
+                    .build()
+            }
             .respectCacheHeaders(false)
             .build()
     }

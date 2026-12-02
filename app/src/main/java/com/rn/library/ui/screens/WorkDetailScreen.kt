@@ -1,4 +1,4 @@
-package com.rn.library.ui.screens
+﻿package com.rn.library.ui.screens
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing

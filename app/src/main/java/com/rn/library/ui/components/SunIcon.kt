@@ -1,4 +1,4 @@
-package com.rn.library.ui.components
+﻿package com.rn.library.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable

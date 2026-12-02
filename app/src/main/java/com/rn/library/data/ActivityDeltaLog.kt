@@ -1,22 +1,18 @@
 package com.rn.library.data
 
 import android.content.Context
-import androidx.core.content.edit
 import java.io.File
 import java.time.LocalDate
 
 /**
- * Минимальная реализация лога активности, достаточная для компиляции и базовой работы.
- * Хранит события в SharedPreferences как строки.
+ * Лог активности чтения/просмотра.
+ * Хранит события в локальной базе данных SQLite (таблица activity_events).
  */
 class ActivityDeltaLog(context: Context) {
-    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val dbHelper = LibraryDatabaseHelper.getInstance(context)
 
     fun appendEvent(event: ActivityDeltaEvent) {
-        if (event.readDelta == 0.0 && event.watchDelta == 0.0) return
-        val events = loadEvents().toMutableList()
-        mergeInto(events, event)
-        persistEvents(events)
+        dbHelper.appendActivityEvent(event)
     }
 
     fun deductEventProgress(
@@ -103,47 +99,17 @@ class ActivityDeltaLog(context: Context) {
         }
 
         val cleaned = events.filterNot { it.readDelta <= 0.0 && it.watchDelta <= 0.0 }
-        persistEvents(cleaned)
+        replaceAllEvents(cleaned)
     }
 
-    fun loadEvents(): List<ActivityDeltaEvent> {
-        return prefs.getStringSet(KEY_EVENTS, emptySet()).orEmpty()
-            .mapNotNull { decode(it) }
-            .sortedBy { it.date }
-    }
+    fun loadEvents(): List<ActivityDeltaEvent> = dbHelper.loadActivityEvents()
 
     fun mergeEvents(newEvents: List<ActivityDeltaEvent>) {
-        if (newEvents.isEmpty()) return
-        val events = loadEvents().toMutableList()
-        newEvents.forEach { mergeInto(events, it) }
-        persistEvents(events)
+        dbHelper.mergeActivityEvents(newEvents)
     }
 
     fun replaceAllEvents(events: List<ActivityDeltaEvent>) {
-        persistEvents(events)
-    }
-
-    private fun mergeInto(events: MutableList<ActivityDeltaEvent>, event: ActivityDeltaEvent) {
-        if (event.readDelta == 0.0 && event.watchDelta == 0.0) return
-        val index = events.indexOfFirst { it.date == event.date && it.workId == event.workId }
-        if (index >= 0) {
-            val merged = events[index].copy(
-                readDelta = events[index].readDelta + event.readDelta,
-                watchDelta = events[index].watchDelta + event.watchDelta
-            )
-            if (merged.readDelta == 0.0 && merged.watchDelta == 0.0) {
-                events.removeAt(index)
-            } else {
-                events[index] = merged
-            }
-        } else {
-            events.add(event)
-        }
-    }
-
-    private fun persistEvents(events: List<ActivityDeltaEvent>) {
-        val encoded = events.map { encode(it) }.toHashSet()
-        prefs.edit { putStringSet(KEY_EVENTS, encoded) }
+        dbHelper.replaceAllActivityEvents(events)
     }
 
     fun exportToFile(file: File) {
@@ -166,26 +132,7 @@ class ActivityDeltaLog(context: Context) {
         return events.size
     }
 
-    private fun encode(e: ActivityDeltaEvent): String =
-        listOf(e.date.toString(), e.workId, e.readDelta.toString(), e.watchDelta.toString()).joinToString("|")
-
-    private fun decode(raw: String): ActivityDeltaEvent? {
-        val parts = raw.split('|')
-        if (parts.size != 4) return null
-        return runCatching {
-            ActivityDeltaEvent(
-                date = LocalDate.parse(parts[0]),
-                workId = parts[1],
-                readDelta = parts[2].toDouble(),
-                watchDelta = parts[3].toDouble()
-            )
-        }.getOrNull()
-    }
-
     companion object {
         const val EXPORT_FILENAME = "activity_statistics.txt"
-        private const val PREFS = "activity_delta_log"
-        private const val KEY_EVENTS = "events"
     }
 }
-

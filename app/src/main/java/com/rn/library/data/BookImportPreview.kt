@@ -1,4 +1,4 @@
-package com.rn.library.data
+﻿package com.rn.library.data
 
 data class BookImportPreview(
     val title: String,

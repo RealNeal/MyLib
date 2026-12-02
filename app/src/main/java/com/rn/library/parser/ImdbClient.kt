@@ -252,34 +252,7 @@ object ImdbClient {
         }
     }
 
-    private fun fetchHtml(urlStr: String): String? {
-        var currentUrl = urlStr
-        for (i in 0 until 5) {
-            val url = URL(currentUrl)
-            val connection = url.openConnection() as HttpURLConnection
-            try {
-                connection.instanceFollowRedirects = false
-                connection.setRequestProperty("User-Agent", USER_AGENT)
-                connection.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                connection.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
-                connection.connectTimeout = 12000
-                connection.readTimeout = 15000
-                val code = connection.responseCode
-                if (code in 300..399) {
-                    val loc = connection.getHeaderField("Location") ?: return null
-                    currentUrl = if (loc.startsWith("http")) loc else "$BASE_URL$loc"
-                    continue
-                }
-                if (code in 200..299) {
-                    return connection.inputStream.bufferedReader().use { it.readText() }
-                }
-                return null
-            } catch (e: Exception) {
-                return null
-            } finally {
-                connection.disconnect()
-            }
-        }
-        return null
+    private suspend fun fetchHtml(urlStr: String): String? {
+        return CloudflareBypasser.fetchHtmlWithFallback(urlStr, referer = "$BASE_URL/")
     }
 }

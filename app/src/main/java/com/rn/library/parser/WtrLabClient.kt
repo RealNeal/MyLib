@@ -15,6 +15,7 @@ object WtrLabClient {
     private const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
     private val recentMetadataCache = ConcurrentHashMap<Long, ParsedWorkMetadata>()
+    private val searchFallbackCache = ConcurrentHashMap<Long, ParsedWorkMetadata>()
     private val slugCache = ConcurrentHashMap<Long, String>()
 
     fun isWtrLabUrl(url: String): Boolean {
@@ -34,6 +35,7 @@ object WtrLabClient {
 
     fun clearCache() {
         recentMetadataCache.clear()
+        searchFallbackCache.clear()
         slugCache.clear()
     }
 
@@ -56,9 +58,9 @@ object WtrLabClient {
                 val dataObj = item.optJSONObject("data")
                 val rawObj = dataObj?.optJSONObject("raw")
 
-                val enTitle = dataObj?.optString("title").orEmpty()
-                val rawTitle = rawObj?.optString("title").orEmpty()
-                val mainTitle = enTitle.ifBlank { rawTitle }
+                val enTitle = cleanWtrTitle(dataObj?.optString("title").orEmpty())
+                val rawTitle = rawObj?.optString("title").orEmpty().trim()
+                val mainTitle = enTitle.ifBlank { cleanWtrTitle(rawTitle) }
                 val subTitle = if (rawTitle.isNotBlank() && rawTitle != mainTitle) rawTitle else ""
 
                 val rawImage = dataObj?.optString("image").orEmpty()
@@ -82,7 +84,7 @@ object WtrLabClient {
                 val metadata = ParsedWorkMetadata(
                     title = mainTitle,
                     alternativeTitles = altTitles.distinct(),
-                    description = ParserUtils.cleanDescription(desc),
+                    description = ParserUtils.cleanDescription(decodeWtrTokens(desc)),
                     type = WorkType.BOOK,
                     year = null,
                     coverUrl = coverUrl,
@@ -91,7 +93,7 @@ object WtrLabClient {
                     link = "$BASE_URL/en/novel/$id/$slug",
                     source = MediaSource.WTRLAB
                 )
-                recentMetadataCache[id] = metadata
+                searchFallbackCache[id] = metadata
 
                 list.add(
                     ShikimoriSearchResult(
@@ -126,68 +128,219 @@ object WtrLabClient {
                 return@withContext Result.success(cached)
             }
 
-            // Otherwise fetch the novel web page
+            // Fetch the novel web page to get full genres, tags, and __NEXT_DATA__
             val slug = slugCache[novelId].orEmpty()
-            val targetUrl = if (slug.isNotBlank()) {
-                "$BASE_URL/en/novel/$novelId/$slug"
-            } else {
-                "$BASE_URL/en/novel/$novelId"
-            }
+            val targetUrl = "$BASE_URL/en/novel/$novelId/${slug.ifBlank { "novel" }}"
 
             val html = fetchHtml(targetUrl)
             if (html != null) {
-                val h1Match = Regex("""<h1[^>]*>([^<]+)</h1>""").find(html)
-                val ogTitle = Regex("""<meta property="og:title" content="([^"]+)"""").find(html)?.groupValues?.get(1)
-                val cleanTitle = h1Match?.groupValues?.get(1)?.trim()
-                    ?: ogTitle?.replace(" - WTR-LAB", "")?.replace("Read ", "")?.replace(" RAW English Translation", "")?.trim()
-                    ?: "Novel #$novelId"
-
-                val htmlDesc = Regex("""<div[^>]*class=['"][^'"]*(?:raw-description|description|synopsis)[^'"]*['"][^>]*>([\s\S]*?)</div>""", RegexOption.IGNORE_CASE)
-                    .find(html)?.groupValues?.get(1)
-                val ogDesc = Regex("""<meta property="og:description" content="([^"]+)"""").find(html)?.groupValues?.get(1).orEmpty()
-                val desc = ParserUtils.cleanDescription(htmlDesc ?: ogDesc.replace(" - WTR-LAB", ""))
-
-                val ogImg = Regex("""<meta property="og:image" content="([^"]+)"""").find(html)?.groupValues?.get(1)
-                val coverUrl = ogImg?.substringBefore("?")
-
-                val authorMatch = Regex("""Author[^<]*<[^>]+>([^<]+)<""").find(html)
-                val author = ParserUtils.sanitizeAuthor(authorMatch?.groupValues?.get(1))
-
-                val chMatch = Regex("""(\d+)\s*Chapters""", RegexOption.IGNORE_CASE).find(html)
-                val chapters = chMatch?.groupValues?.get(1)?.toDoubleOrNull()
-
-                val genres = mutableListOf<String>()
-                val tags = mutableListOf<String>()
-                Regex("""<a[^>]*href=['"][^'"]*/genre/[^'"]*['"][^>]*>([^<]+)</a>""", RegexOption.IGNORE_CASE).findAll(html).forEach { m ->
-                    val g = ParserUtils.cleanText(m.groupValues[1])
-                    if (g.isNotBlank() && !genres.contains(g)) genres.add(g)
-                }
-                Regex("""<a[^>]*href=['"][^'"]*/tag/[^'"]*['"][^>]*>([^<]+)</a>""", RegexOption.IGNORE_CASE).findAll(html).forEach { m ->
-                    val t = ParserUtils.cleanText(m.groupValues[1])
-                    if (t.isNotBlank() && !tags.contains(t)) tags.add(t)
-                }
-
-                val meta = ParsedWorkMetadata(
-                    title = cleanTitle,
-                    alternativeTitles = emptyList(),
-                    description = desc,
-                    type = WorkType.BOOK,
-                    year = null,
-                    coverUrl = coverUrl,
-                    author = author,
-                    bookChapters = chapters,
-                    genres = ParserUtils.normalizeChips(genres),
-                    tags = ParserUtils.normalizeChips(tags),
-                    link = targetUrl,
-                    source = MediaSource.WTRLAB
-                )
+                val meta = parseNovelHtml(novelId, html, targetUrl)
                 recentMetadataCache[novelId] = meta
                 return@withContext Result.success(meta)
+            }
+
+            val fallback = searchFallbackCache[novelId]
+            if (fallback != null) {
+                return@withContext Result.success(fallback)
             }
 
             Result.failure(Exception("Не удалось найти данные новеллы на WTR-LAB"))
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    internal fun parseNovelHtml(novelId: Long, html: String, requestedUrl: String): ParsedWorkMetadata {
+        val nextDataRaw = Regex("""<script[^>]*id=['"]__NEXT_DATA__['"][^>]*>([\s\S]*?)</script>""", RegexOption.IGNORE_CASE)
+            .find(html)?.groupValues?.get(1)
+        val nextJson = nextDataRaw?.let { runCatching { JSONObject(it) }.getOrNull() }
+        val pageProps = nextJson?.optJSONObject("props")?.optJSONObject("pageProps")
+        val serieData = pageProps?.optJSONObject("serie")?.optJSONObject("serie_data")
+        val dataObj = serieData?.optJSONObject("data")
+        val rawObj = serieData?.optJSONObject("raw")
+
+        val h1Title = Regex("""<h1[^>]*>([\s\S]*?)</h1>""", RegexOption.IGNORE_CASE)
+            .find(html)?.groupValues?.get(1)
+            ?.replace(Regex("""<[^>]+>"""), " ")
+        val ogTitle = Regex("""<meta[^>]*property=['"]og:title['"][^>]*content=['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE)
+            .find(html)?.groupValues?.get(1)
+            ?.replace(" - WTR-LAB", "")
+            ?.replace(Regex("""^Read\s+""", RegexOption.IGNORE_CASE), "")
+            ?.replace(Regex("""\s*RAW English Translation$""", RegexOption.IGNORE_CASE), "")
+
+        val jsonEnTitle = dataObj?.optString("title").orEmpty()
+        val rawOrigTitle = sanitizeBasicControlChars(rawObj?.optString("title").orEmpty())
+        val mainTitle = cleanWtrTitle(jsonEnTitle)
+            .ifBlank { cleanWtrTitle(h1Title.orEmpty()) }
+            .ifBlank { cleanWtrTitle(ogTitle.orEmpty()) }
+            .ifBlank { cleanWtrTitle(rawOrigTitle) }
+            .ifBlank { "Novel #$novelId" }
+
+        val altTitles = mutableListOf<String>()
+        if (rawOrigTitle.isNotBlank() && !rawOrigTitle.equals(mainTitle, ignoreCase = true)) {
+            altTitles.add(rawOrigTitle)
+        }
+        h1Title?.let { cleanWtrTitle(it) }?.takeIf { it.isNotBlank() && !it.equals(mainTitle, ignoreCase = true) && !altTitles.contains(it) }
+            ?.let { altTitles.add(it) }
+
+        val jsonDesc = dataObj?.optString("description").orEmpty()
+        val htmlDesc = Regex("""<div[^>]*class=['"][^'"]*(?:raw-description|description|synopsis)[^'"]*['"][^>]*>([\s\S]*?)</div>""", RegexOption.IGNORE_CASE)
+            .find(html)?.groupValues?.get(1)
+        val ogDesc = Regex("""<meta[^>]*property=['"]og:description['"][^>]*content=['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE)
+            .find(html)?.groupValues?.get(1).orEmpty().replace(" - WTR-LAB", "")
+        val rawDesc = when {
+            jsonDesc.isNotBlank() -> decodeWtrTokens(jsonDesc)
+            !htmlDesc.isNullOrBlank() -> decodeWtrTokens(htmlDesc)
+            else -> decodeWtrTokens(ogDesc)
+        }
+        val desc = ParserUtils.cleanDescription(rawDesc)
+
+        val jsonCover = dataObj?.optString("image")?.takeIf { it.isNotBlank() && it != "null" }
+        val ogImg = Regex("""<meta[^>]*property=['"]og:image['"][^>]*content=['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE)
+            .find(html)?.groupValues?.get(1)
+        val rawCover = jsonCover ?: ogImg?.substringBefore("?")
+        val coverUrl = when {
+            rawCover.isNullOrBlank() -> null
+            rawCover.startsWith("http") -> rawCover
+            rawCover.startsWith("/") -> "$BASE_URL$rawCover"
+            else -> rawCover
+        }
+
+        val jsonAuthor = serieData?.optString("author")?.takeIf { it.isNotBlank() && it != "null" }
+        val authorMatch = Regex("""Author[^<]*<[^>]+>([^<]+)<""").find(html)?.groupValues?.get(1)
+        val author = ParserUtils.sanitizeAuthor(jsonAuthor ?: authorMatch)
+
+        val jsonChapters = serieData?.optInt("chapter_count", 0)?.takeIf { it > 0 }
+            ?: serieData?.optInt("raw_chapter_count", 0)?.takeIf { it > 0 }
+        val htmlChapters = Regex("""(\d+)\s*Chapters""", RegexOption.IGNORE_CASE)
+            .find(html)?.groupValues?.get(1)?.toIntOrNull()
+        val chapters = (jsonChapters ?: htmlChapters)?.toDouble()
+
+        val genres = mutableListOf<String>()
+        Regex("""<a[^>]*href=['"][^'"]*(?:novel-list\?genre=\d+|/genre/)[^'"]*['"][^>]*>([\s\S]*?)</a>""", RegexOption.IGNORE_CASE)
+            .findAll(html).forEach { m ->
+                val rawG = ParserUtils.cleanText(m.groupValues[1].replace(Regex("""<[^>]+>"""), " "))
+                val formatted = formatGenreSlug(rawG)
+                if (formatted.isNotBlank() && genres.none { it.equals(formatted, ignoreCase = true) }) {
+                    genres.add(formatted)
+                }
+            }
+
+        val tags = mutableListOf<String>()
+        pageProps?.optJSONArray("tags")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val t = ParserUtils.cleanText(arr.optJSONObject(i)?.optString("title").orEmpty())
+                if (t.isNotBlank() && tags.none { it.equals(t, ignoreCase = true) }) {
+                    tags.add(t)
+                }
+            }
+        }
+        Regex("""<a[^>]*href=['"][^'"]*(?:novel-finder\?ti=\d+|/tag/)[^'"]*['"][^>]*>([\s\S]*?)</a>""", RegexOption.IGNORE_CASE)
+            .findAll(html).forEach { m ->
+                val t = ParserUtils.cleanText(m.groupValues[1].replace(Regex("""<[^>]+>"""), " "))
+                if (t.isNotBlank() && tags.none { it.equals(t, ignoreCase = true) }) {
+                    tags.add(t)
+                }
+            }
+
+        val resolvedSlug = serieData?.optString("slug")?.takeIf { it.isNotBlank() && it != "null" }
+        val resolvedLink = if (resolvedSlug != null) "$BASE_URL/en/novel/$novelId/$resolvedSlug" else requestedUrl
+
+        return ParsedWorkMetadata(
+            title = mainTitle,
+            alternativeTitles = altTitles.distinct(),
+            description = desc,
+            type = WorkType.BOOK,
+            year = null,
+            coverUrl = coverUrl,
+            author = author,
+            bookChapters = chapters,
+            genres = ParserUtils.normalizeChips(genres),
+            tags = ParserUtils.normalizeChips(tags),
+            link = resolvedLink,
+            source = MediaSource.WTRLAB
+        )
+    }
+
+    private fun formatGenreSlug(raw: String): String {
+        val cleaned = raw.trim()
+        if (cleaned.isBlank()) return ""
+        return if (!cleaned.contains(' ') && cleaned.contains('-')) {
+            cleaned.split('-').filter { it.isNotBlank() }.joinToString(" ") { part ->
+                part.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+            }
+        } else {
+            cleaned.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+        }
+    }
+
+    private fun sanitizeBasicControlChars(input: String): String {
+        return input
+            .replace(Regex("""[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060\uFEFF\uFFFD]"""), "")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+    }
+
+    internal fun decodeWtrTokens(input: String): String {
+        if (input.isBlank()) return ""
+        // WTR-LAB masks trademarked/franchise terms as %{Generic Label|Base64EncodedOriginal}
+        val replaced = Regex("""%\{([^|{}]+)\|([A-Za-z0-9+/=_-]+)\}""").replace(input) { match ->
+            val fallbackLabel = match.groupValues[1].trim()
+            val b64 = match.groupValues[2].trim()
+            val decoded = decodeBase64Utf8(b64)
+            if (!decoded.isNullOrBlank() && decoded.none { it < ' ' || it == '\uFFFD' }) {
+                decoded.trim()
+            } else {
+                fallbackLabel
+            }
+        }
+        return Regex("""%\{([^|{}]+)\}""").replace(replaced) { it.groupValues[1].trim() }
+    }
+
+    internal fun cleanWtrTitle(raw: String): String {
+        if (raw.isBlank()) return ""
+        var s = decodeWtrTokens(raw)
+        s = ParserUtils.cleanText(s)
+        // Strip zero-width, control, replacement chars, and CJK decorative brackets/markers often leaked in MTL titles
+        s = s
+            .replace(Regex("""[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060\uFEFF\uFFFD]"""), "")
+            .replace("【", "[").replace("】", "]")
+            .replace("《", "").replace("》", "")
+            .replace("「", "").replace("」", "")
+            .replace("『", "").replace("』", "")
+            .replace("：", ": ").replace("！", "! ").replace("？", "? ")
+            .replace("（", " (").replace("）", ") ")
+            .replace(Regex("""^[*\-–—•·|~_#]+\s*"""), "")
+            .replace(Regex("""\s*[*\-–—•·|~_#]+$"""), "")
+            .replace(Regex("""\s+([,:;!?])"""), "$1")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        return s
+    }
+
+    private fun decodeBase64Utf8(token: String): String? {
+        return try {
+            val std = token.replace('-', '+').replace('_', '/')
+            val rem = std.length % 4
+            val padded = if (rem == 0) std else std + "=".repeat(4 - rem)
+            val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+            val out = java.io.ByteArrayOutputStream()
+            var buffer = 0
+            var bits = 0
+            for (ch in padded) {
+                if (ch == '=') break
+                val val6 = alphabet.indexOf(ch)
+                if (val6 < 0) return null
+                buffer = (buffer shl 6) or val6
+                bits += 6
+                if (bits >= 8) {
+                    bits -= 8
+                    out.write((buffer shr bits) and 0xFF)
+                }
+            }
+            out.toString("UTF-8")
+        } catch (_: Exception) {
+            null
         }
     }
 

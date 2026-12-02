@@ -1,4 +1,4 @@
-package com.rn.library.data
+﻿package com.rn.library.data
 
 /**
  * `WorkRepository.kt` ожидает эту функцию как top-level в пакете `com.rn.library.data`.

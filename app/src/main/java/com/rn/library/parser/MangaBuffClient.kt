@@ -103,7 +103,7 @@ object MangaBuffClient {
 
             // Альтернативные названия
             val altTitles = mutableListOf<String>()
-            val altBlockRegex = Regex("""<h3 class="manga__name-alt">([\s\S]*?)</h3>""", RegexOption.IGNORE_CASE)
+            val altBlockRegex = Regex("""<h3[^>]*class=["'][^"']*manga__name-alt[^"']*["'][^>]*>([\s\S]*?)</h3>""", RegexOption.IGNORE_CASE)
             val altBlock = altBlockRegex.find(html)?.groupValues?.get(1)
             if (!altBlock.isNullOrBlank()) {
                 val spanRegex = Regex("""<span>([^<]+)</span>""", RegexOption.IGNORE_CASE)
@@ -115,6 +115,16 @@ object MangaBuffClient {
                     if (rawCleaned.isNotBlank()) {
                         altTitles.add(rawCleaned)
                     }
+                }
+            }
+            val metaAlt = Regex("""<meta[^>]*itemprop=["']alternateName["'][^>]*content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                .find(html)?.groupValues?.get(1)
+                ?: Regex("""<meta[^>]*content=["']([^"']+)["'][^>]*itemprop=["']alternateName["']""", RegexOption.IGNORE_CASE)
+                    .find(html)?.groupValues?.get(1)
+            metaAlt?.let { rawAlt ->
+                val cleanAlt = ParserUtils.cleanText(rawAlt)
+                if (cleanAlt.isNotBlank() && !cleanAlt.equals(rawTitle, ignoreCase = true) && altTitles.none { it.equals(cleanAlt, ignoreCase = true) }) {
+                    altTitles.add(cleanAlt)
                 }
             }
 
@@ -142,24 +152,29 @@ object MangaBuffClient {
             val posterSrc = posterImgRegex.find(html)?.groupValues?.get(1)
             val coverUrl = normalizeCoverUrl(posterSrc, slug)
 
-            // Главы
+            // Главы (количество глав из кнопки "Главы (N)" — включая пролог/главу 0, или количество элементов списка глав)
             val chaptersRegex = Regex("""Главы\s*\((\d+)\)""", RegexOption.IGNORE_CASE)
             val chaptersCount = chaptersRegex.find(html)?.groupValues?.get(1)?.toDoubleOrNull()
+                ?: Regex("""class=["'][^"']*chapters__item[^"']*["']""").findAll(html).count().takeIf { it > 0 }?.toDouble()
 
-            // Жанры
+            // Жанры и Теги (независимо от порядка атрибутов и скрывающих классов под кнопкой "+ N тегов")
+            val tagsContainer = Regex("""<div[^>]*class=["'][^"']*\btags\b[^"']*["'][^>]*>([\s\S]*?)</div>\s*<div[^>]*class=["']tabs""", RegexOption.IGNORE_CASE)
+                .find(html)?.groupValues?.get(1) ?: html
+
             val genres = mutableListOf<String>()
-            val genreRegex = Regex("""<a[^>]*href="[^"]*/genres/[^"]*"[^>]*class="tags__item"[^>]*>([^<]+)</a>""", RegexOption.IGNORE_CASE)
-            genreRegex.findAll(html).forEach { m ->
-                val g = ParserUtils.cleanText(m.groupValues[1])
-                if (g.isNotBlank() && g !in genres) genres.add(g)
+            val genreRegex = Regex("""<a[^>]*href=["'][^"']*/genres/[^"']*["'][^>]*>([\s\S]*?)</a>""", RegexOption.IGNORE_CASE)
+            genreRegex.findAll(tagsContainer).forEach { m ->
+                val g = ParserUtils.cleanText(m.groupValues[1].replace(Regex("<[^>]+>"), ""))
+                if (g.isNotBlank() && genres.none { it.equals(g, ignoreCase = true) }) genres.add(g)
             }
 
-            // Теги
             val tags = mutableListOf<String>()
-            val tagRegex = Regex("""<a[^>]*href="[^"]*/manga\?tags[^"]*"[^>]*class="tags__item"[^>]*>([^<]+)</a>""", RegexOption.IGNORE_CASE)
-            tagRegex.findAll(html).forEach { m ->
-                val t = ParserUtils.cleanText(m.groupValues[1])
-                if (t.isNotBlank() && t !in tags) tags.add(t)
+            val tagRegex = Regex("""<a[^>]*href=["'][^"']*/manga\?tags[^"']*["'][^>]*>([\s\S]*?)</a>""", RegexOption.IGNORE_CASE)
+            tagRegex.findAll(tagsContainer).forEach { m ->
+                val t = ParserUtils.cleanText(m.groupValues[1].replace(Regex("<[^>]+>"), ""))
+                if (t.isNotBlank() && genres.none { it.equals(t, ignoreCase = true) } && tags.none { it.equals(t, ignoreCase = true) }) {
+                    tags.add(t)
+                }
             }
 
             // Описание

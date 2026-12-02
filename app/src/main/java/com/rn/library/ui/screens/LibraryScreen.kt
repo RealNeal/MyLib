@@ -62,6 +62,8 @@ import android.app.Activity
 import android.content.ContextWrapper
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -74,6 +76,7 @@ import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
 import com.rn.library.data.*
 import com.rn.library.data.toCoverImageData
+import com.rn.library.parser.GenreTagTranslator
 import androidx.compose.ui.res.stringResource
 import com.rn.library.R
 import com.rn.library.ui.Language
@@ -519,14 +522,17 @@ fun LibraryScreen(
     var showColorSettingsDialog by remember { mutableStateOf(false) }
     var works by remember { mutableStateOf<List<Work>>(emptyList()) }
 
-    val allKnownGenres = remember(works) {
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    val allKnownGenres = remember(works, currentLanguage) {
         val predefined = listOf(
             "Детектив", "Драма", "Игры", "История", "Комедия",
             "Магия", "Меха", "Мистика", "Музыка", "Повседневность",
             "Приключения", "Психология", "Романтика", "Сверхъестественное",
             "Спорт", "Сёнэн", "Сэйнэн", "Сёдзё", "Триллер", "Ужасы",
             "Фантастика", "Фэнтези", "Школа", "Экшен"
-        )
+        ).map { tag: String -> GenreTagTranslator.translateTag(tag, currentLanguage) }
         (works.flatMap { it.genres } + predefined + com.rn.library.data.GenreTagManager.getCustomGenres(context))
             .map { it.trim().lowercase() }
             .filter { it.isNotBlank() }
@@ -558,6 +564,13 @@ fun LibraryScreen(
 
     /** Счётчик повторного выбора вкладки «Профиль» (закрытие Настроек и др. оверлеев). */
     var profileReselectSignal by remember { mutableStateOf(0) }
+
+    LaunchedEffect(showGenreTagScreen, showAddWorkScreen, selectedWork) {
+        if (showGenreTagScreen || showAddWorkScreen || selectedWork != null) {
+            focusManager.clearFocus()
+            keyboardController?.hide()
+        }
+    }
 
     val scope = rememberCoroutineScope()
 
@@ -849,7 +862,7 @@ fun LibraryScreen(
                                         modifier = Modifier.weight(1f),
                                         currentTheme = currentTheme,
                                         query = searchQuery,
-                                        enabled = !showAddWorkScreen && selectedWork == null,
+                                        enabled = !showAddWorkScreen && !showGenreTagScreen && selectedWork == null && expandedCoverWork == null,
                                         onSearchQueryChange = { q ->
                                             searchQuery = q
                                             isTagOrGenreQuery = isQueryTagOrGenre(q)
@@ -1436,6 +1449,11 @@ fun LibraryScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(mainBackgroundColor)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {}
+                                )
                         ) {
                             AddWorkScreen(
                                 onBack = {
@@ -1483,6 +1501,11 @@ fun LibraryScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(mainBackgroundColor)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {}
+                                )
                         ) {
                             GenreTagSettingsScreen(
                                 onBack = {

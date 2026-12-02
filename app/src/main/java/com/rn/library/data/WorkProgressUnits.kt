@@ -1,4 +1,4 @@
-package com.rn.library.data
+﻿package com.rn.library.data
 
 /** Сумма прогресса по томам/сезонам, если включён поштучный учёт. */
 fun Work.sumUnitProgressOrNull(): Double? =

@@ -1,4 +1,4 @@
-package com.rn.library.ui.screens
+﻿package com.rn.library.ui.screens
 
 import android.content.res.Configuration
 import androidx.compose.ui.platform.LocalConfiguration

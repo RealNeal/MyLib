@@ -158,10 +158,16 @@ object RulateClient {
             val tags = mutableListOf<String>()
 
             // 1. Parse full multi-paragraph description from HTML first
-            val htmlDescBlock = Regex("""<div[^>]*class=['"][^'"]*book-description[^'"]*['"][^>]*>([\s\S]*?)</div>""", RegexOption.IGNORE_CASE)
-                .find(html)?.groupValues?.get(1)
-            if (!htmlDescBlock.isNullOrBlank()) {
-                description = ParserUtils.cleanDescription(htmlDescBlock)
+            val contentMatch = Regex("""<div[^>]*class=['"][^'"]*book-description-content[^'"]*['"][^>]*>([\s\S]*?)</div>\s*<(?:button|a|div)""", RegexOption.IGNORE_CASE).find(html)
+                ?: Regex("""<div[^>]*id=['"]book-description-content['"][^>]*>([\s\S]*?)</div>""", RegexOption.IGNORE_CASE).find(html)
+                ?: Regex("""<div[^>]*class=['"][^'"]*book-description[^'"]*['"][^>]*>([\s\S]*?)</div>""", RegexOption.IGNORE_CASE).find(html)
+
+            val rawHtmlDesc = contentMatch?.groupValues?.get(1)
+            if (!rawHtmlDesc.isNullOrBlank()) {
+                val cleanedHtml = rawHtmlDesc
+                    .replace(Regex("""<(?:button|a|span|div)[^>]*class=['"][^'"]*toggle[^'"]*['"][^>]*>[\s\S]*?</(?:button|a|span|div)>""", RegexOption.IGNORE_CASE), "")
+                    .replace(Regex("""<(?:button|a|span|div)[^>]*>[\s\S]*?читать\s+полностью[\s\S]*?</(?:button|a|span|div)>""", RegexOption.IGNORE_CASE), "")
+                description = cleanRulateDescription(ParserUtils.cleanDescription(cleanedHtml))
             }
 
             // 2. Find all JSON-LD scripts and pick the Book schema
@@ -183,7 +189,7 @@ object RulateClient {
 
                         if (description.isBlank()) {
                             val desc = obj.optString("description").orEmpty()
-                            description = ParserUtils.cleanDescription(desc)
+                            description = cleanRulateDescription(ParserUtils.cleanDescription(desc))
                         }
 
                         val rawImg = obj.optString("image").orEmpty()
@@ -296,7 +302,7 @@ object RulateClient {
                 ParsedWorkMetadata(
                     title = primaryTitle,
                     alternativeTitles = cleanAlt,
-                    description = description,
+                    description = cleanRulateDescription(description),
                     type = WorkType.BOOK,
                     year = year,
                     bookChapters = bookChapters,
@@ -379,5 +385,37 @@ object RulateClient {
             }
         }
         return null
+    }
+
+    private fun cleanRulateDescription(raw: String): String {
+        var text = raw.trim()
+        if (text.isBlank()) return ""
+
+        // 1. Remove HTML tags like <button>Читать полностью</button>
+        text = text.replace(Regex("""<(?:button|a|span|div)[^>]*class=['"][^'"]*toggle[^'"]*['"][^>]*>[\s\S]*?</(?:button|a|span|div)>""", RegexOption.IGNORE_CASE), "")
+        text = text.replace(Regex("""<(?:button|a|span|div)[^>]*>[\s\S]*?читать\s+полностью[\s\S]*?</(?:button|a|span|div)>""", RegexOption.IGNORE_CASE), "")
+
+        // 2. Look for the phrase "читать полностью" in text
+        val markerRegex = Regex("""(?:\r?\n|\s)*(?:читать|показать)\s+полностью(?:\r?\n|\s)*""", RegexOption.IGNORE_CASE)
+        if (markerRegex.containsMatchIn(text)) {
+            val parts = text.split(markerRegex).map { it.trim() }.filter { it.isNotBlank() }
+            if (parts.size >= 2) {
+                val part1 = parts[0]
+                val part2 = parts.drop(1).joinToString("\n\n")
+
+                val p1Clean = part1.take(40).replace(Regex("""\s+"""), " ")
+                val p2Clean = part2.replace(Regex("""\s+"""), " ")
+                text = when {
+                    p2Clean.contains(p1Clean) -> part2
+                    part2.length >= part1.length -> part2
+                    part1.length > part2.length && part2.length < 60 -> part1
+                    else -> "$part1\n\n$part2"
+                }
+            } else if (parts.size == 1) {
+                text = parts[0]
+            }
+        }
+
+        return text.trim()
     }
 }

@@ -1,5 +1,6 @@
 package com.rn.library.parser
 
+import com.rn.library.data.AnimeSeason
 import com.rn.library.data.MangaType
 import com.rn.library.data.WorkType
 import kotlinx.coroutines.Dispatchers
@@ -162,6 +163,7 @@ object LibSocialClient {
 
             val releaseStr = data.optString("releaseDateString")
             val year = Regex("""\d{4}""").find(releaseStr)?.value?.toIntOrNull()
+            val animeSeason = if (isAnime) parseAnimeSeasonFromReleaseDate(releaseStr) else null
 
             val typeObj = data.optJSONObject("type")
             val typeLabel = typeObj?.optString("label").orEmpty().lowercase()
@@ -242,6 +244,7 @@ object LibSocialClient {
                     description = description.trim(),
                     type = targetType,
                     mangaType = mangaType,
+                    animeSeason = animeSeason,
                     year = year,
                     episodes = episodes,
                     chapters = if (targetType == WorkType.MANGA) chaptersCount else null,
@@ -257,6 +260,40 @@ object LibSocialClient {
             )
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    private fun parseAnimeSeasonFromReleaseDate(releaseDate: String?): AnimeSeason? {
+        if (releaseDate.isNullOrBlank()) return null
+        val lower = releaseDate.lowercase()
+        return when {
+            lower.contains("зима") || lower.contains("winter") ||
+                lower.contains("декабр") || lower.contains("dec") ||
+                lower.contains("январ") || lower.contains("jan") ||
+                lower.contains("феврал") || lower.contains("feb") -> AnimeSeason.WINTER
+            lower.contains("весна") || lower.contains("spring") ||
+                lower.contains("март") || lower.contains("mar") ||
+                lower.contains("апрел") || lower.contains("apr") ||
+                Regex("""\bма[йя]\b|\bmay\b""").containsMatchIn(lower) -> AnimeSeason.SPRING
+            lower.contains("лето") || lower.contains("summer") ||
+                lower.contains("июн") || lower.contains("jun") ||
+                lower.contains("июл") || lower.contains("jul") ||
+                lower.contains("август") || lower.contains("aug") -> AnimeSeason.SUMMER
+            lower.contains("осень") || lower.contains("autumn") || lower.contains("fall") ||
+                lower.contains("сентябр") || lower.contains("sep") ||
+                lower.contains("октябр") || lower.contains("oct") ||
+                lower.contains("ноябр") || lower.contains("nov") -> AnimeSeason.FALL
+            else -> {
+                val numericMonth = Regex("""\b\d{1,2}[./-](\d{1,2})[./-]\d{4}\b|\b\d{4}-(\d{1,2})-\d{1,2}\b""").find(lower)
+                    ?.let { m -> (m.groupValues[1].ifBlank { m.groupValues[2] }).toIntOrNull() }
+                when (numericMonth) {
+                    12, 1, 2 -> AnimeSeason.WINTER
+                    3, 4, 5 -> AnimeSeason.SPRING
+                    6, 7, 8 -> AnimeSeason.SUMMER
+                    9, 10, 11 -> AnimeSeason.FALL
+                    else -> null
+                }
+            }
         }
     }
 

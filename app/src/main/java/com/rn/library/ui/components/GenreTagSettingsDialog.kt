@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
@@ -84,6 +85,8 @@ import com.rn.library.R
 import com.rn.library.data.GenreTagManager
 import com.rn.library.data.Work
 import com.rn.library.data.WorkRepository
+import com.rn.library.parser.GenreTagTranslator
+import com.rn.library.ui.Language
 import com.rn.library.ui.theme.AppButtonColor
 import com.rn.library.ui.theme.FieldHighlightColor
 import com.rn.library.ui.theme.IconTextColor
@@ -140,14 +143,19 @@ fun GenreTagSettingsScreen(
         }
     }
 
-    val defaultGenres = remember {
+    val currentAppLanguage = remember(context) {
+        val langCode = context.resources.configuration.locales[0]?.language?.lowercase() ?: "en"
+        Language.values().firstOrNull { it.languageTag.equals(langCode, ignoreCase = true) } ?: Language.ENGLISH
+    }
+
+    val defaultGenres = remember(currentAppLanguage) {
         listOf(
             "Детектив", "Драма", "Игры", "История", "Комедия",
             "Магия", "Меха", "Мистика", "Музыка", "Повседневность",
             "Приключения", "Психология", "Романтика", "Сверхъестественное",
             "Спорт", "Сёнэн", "Сэйнэн", "Сёдзё", "Триллер", "Ужасы",
             "Фантастика", "Фэнтези", "Школа", "Экшен"
-        )
+        ).map { GenreTagTranslator.translateTag(it, currentAppLanguage) }
     }
 
     val customGenres = remember(refreshTrigger) { GenreTagManager.getCustomGenres(context) }
@@ -209,6 +217,11 @@ fun GenreTagSettingsScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(mainBackgroundColor)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(horizontal = 16.dp, vertical = 8.dp)

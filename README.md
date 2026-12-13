@@ -3,7 +3,7 @@
 
 [![Platform](https://img.shields.io/badge/platform-Android%207.0%2B-3DDC84?logo=android&logoColor=white)](https://developer.android.com) [![Latest release](https://img.shields.io/github/v/release/RealNeal/MyLib?label=release)](https://github.com/RealNeal/MyLib/releases/latest)
 
-**English** · [Русский](README.ru.md)
+**English** · [Русский]([README.ru.md](https://github.com/RealNeal/MyLib/blob/main/READMEru.md))
 
 
 MyLib keeps track of everything — books, manga, anime and TV series — in one place, on the phone, without an account. The library lives in a local SQLite database, and when you want a backup you get a folder of plain Markdown files you can open in any text editor. App lets you pull metadata from whichever site has the best entry, keeps everything local, and stays out of the way afterwards.

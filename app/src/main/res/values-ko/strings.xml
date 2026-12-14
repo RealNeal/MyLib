@@ -110,6 +110,11 @@
     <string name="notes_tab">메모</string>
     <string name="import_files">가져오기</string>
     <string name="tabs">탭</string>
+    <string name="tab_name_label">탭 이름</string>
+    <string name="tab_icon_label">탭 아이콘</string>
+    <string name="tab_customization">사용자 지정</string>
+    <string name="tab_choose_custom_icon">사용자 지정 아이콘 선택</string>
+    <string name="tab_remove_custom_icon">사용자 지정 아이콘 제거</string>
     <string name="title_placeholder">제목</string>
     <string name="start_typing">입력 시작…</string>
     <string name="symbol">글자</string>
@@ -146,6 +151,10 @@
     <string name="sort_newest">최신</string>
     <string name="sort_by_title">제목순 (A→Z)</string>
     <string name="sort_by_title_desc">제목역순 (Z→A)</string>
+    <string name="sort_year_desc">연도순 (최신)</string>
+    <string name="sort_year_asc">연도순 (오래된)</string>
+    <string name="sort_added_desc">추가 날짜순 (최신)</string>
+    <string name="sort_added_asc">추가 날짜순 (오래된)</string>
     <string name="sort_by_author">작가순</string>
     <string name="sort_by_genre">장르순</string>
     <string name="sort_by_tag">태그순</string>
@@ -288,4 +297,28 @@
     <string name="filter_items_hint">검색…</string>
     <string name="no_items_found">항목을 찾을 수 없습니다</string>
     <string name="works_count_label">작품: %1$d개</string>
+
+    <!-- Export folders, import errors and statistics export -->
+    <string name="export_folder_books">도서</string>
+    <string name="export_folder_anime">애니메이션</string>
+    <string name="export_folder_manga">만화</string>
+    <string name="export_folder_series">시리즈</string>
+    <string name="captcha_dialog_title">보안 확인(캡차)</string>
+    <string name="close">닫기</string>
+    <string name="import_error_empty_file">%1$s(빈 파일)</string>
+    <string name="import_error_invalid_markdown">%1$s(잘못된 Markdown)</string>
+    <string name="import_error_save_failed">%1$s(저장할 수 없음)</string>
+    <string name="import_error_generic">오류</string>
+    <string name="import_error_read_folder">폴더를 읽을 수 없습니다</string>
+    <string name="import_error_open_file">파일을 열 수 없습니다: %1$s</string>
+    <string name="import_error_empty_or_not_copied">파일이 비어 있거나 복사되지 않았습니다: %1$s</string>
+    <string name="import_error_save_work">작품을 저장할 수 없습니다: %1$s</string>
+    <string name="import_error_import_failed">가져오기 실패</string>
+    <string name="stats_export_title">MyLibrary — 활동 통계</string>
+    <string name="stats_export_format_note">표의 첫 줄은 키, 그 아래는 값입니다(구분자: | )</string>
+    <string name="stats_export_heatmap_note">히트맵 — 일 단위만</string>
+    <string name="stats_export_activity_note">기간별 활동</string>
+    <string name="stats_export_days">일</string>
+    <string name="stats_export_weeks">주</string>
+    <string name="stats_export_months">월</string>
 </resources>

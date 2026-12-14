@@ -23,6 +23,7 @@ import java.util.UUID
 import java.util.zip.ZipFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.rn.library.R
 import com.rn.library.parser.ParserUtils
 
 data class BookImportResult(
@@ -295,10 +296,16 @@ class WorkRepository(val context: Context) {
             val workWithPersistedCovers = persistWorkCovers(work)
             val previous = dbHelper.getWorkById(workWithPersistedCovers.id)
             val now = System.currentTimeMillis()
+            val createdAt = workWithPersistedCovers.createdAt
+                ?: previous?.createdAt
+                ?: now
             val workWithTimestamp = if (preserveUpdatedAt && workWithPersistedCovers.updatedAt != null) {
-                workWithPersistedCovers
+                workWithPersistedCovers.copy(createdAt = createdAt)
             } else {
-                workWithPersistedCovers.copy(updatedAt = now)
+                workWithPersistedCovers.copy(
+                    createdAt = createdAt,
+                    updatedAt = now
+                )
             }
             val success = dbHelper.insertOrReplaceWork(workWithTimestamp)
             if (success && recordActivity) {
@@ -506,6 +513,9 @@ class WorkRepository(val context: Context) {
         work.author?.takeIf { it.isNotBlank() }?.let {
             sb.appendLine("author: ${escapeMarkdown(it)}")
         }
+        work.createdAt?.let {
+            sb.appendLine("createdAt: $it")
+        }
         if (work.genres.isNotEmpty()) {
             sb.appendLine("genres: ${encodeList(work.genres)}")
         }
@@ -588,6 +598,7 @@ class WorkRepository(val context: Context) {
             val link = links.getOrNull(0) ?: fallbackLink
             val link2 = links.getOrNull(1) ?: fallbackLink2
             val author = properties["author"]
+            val createdAt = properties["createdAt"]?.toLongOrNull()
             val genres = decodeList(properties["genres"])
             val tags = decodeList(properties["tags"])
             val updatedAt = properties["updatedAt"]?.toLongOrNull()
@@ -627,6 +638,7 @@ class WorkRepository(val context: Context) {
                 link2 = link2,
                 links = links,
                 author = author,
+                createdAt = createdAt,
                 updatedAt = updatedAt,
                 genres = genres,
                 tags = tags
@@ -656,14 +668,6 @@ class WorkRepository(val context: Context) {
     fun importExportedBackupsFromTree(
         context: Context,
         treeUri: Uri,
-        booksFolder: String = "Книги",
-        animeFolder: String = "Аниме",
-        mangaFolder: String = "Манга",
-        seriesFolder: String = "Сериалы",
-        bookCoversFolder: String = "Обложки книг",
-        animeCoversFolder: String = "Обложки аниме",
-        mangaCoversFolder: String = "Обложки манги",
-        seriesCoversFolder: String = "Обложки сериалов",
     ): Triple<Int, Int, List<String>> {
         val errors = mutableListOf<String>()
         return try {
@@ -682,12 +686,12 @@ class WorkRepository(val context: Context) {
                 try {
                     val text = context.contentResolver.openInputStream(doc.uri)?.bufferedReader()?.use { it.readText() }
                     if (text.isNullOrBlank()) {
-                        errors += "${doc.name} (пустой файл)"
+                        errors += context.getString(R.string.import_error_empty_file, doc.name)
                         return@forEach
                     }
                     val parsed = parseMarkdownContent(text)
                     if (parsed == null) {
-                        errors += "${doc.name} (некорректный markdown)"
+                        errors += context.getString(R.string.import_error_invalid_markdown, doc.name)
                         return@forEach
                     }
                     val hints = parseExportCoverHints(text)
@@ -698,21 +702,20 @@ class WorkRepository(val context: Context) {
                         exportCoverNames = hints.exportCoverNames,
                         imageDocs = imageDocs,
                         workId = parsed.id,
-                        workType = parsed.type,
                     )
                     val workToSave = applyImportedCovers(parsed, importedCoverPaths)
                     if (saveWork(workToSave, preserveUpdatedAt = true, recordActivity = false)) {
                         imported++
                     } else {
-                        errors += "${doc.name} (не удалось сохранить)"
+                        errors += context.getString(R.string.import_error_save_failed, doc.name)
                     }
                 } catch (e: Exception) {
-                    errors += "${doc.name} (${e.message ?: "ошибка"})"
+                    errors += "${doc.name} (${e.message ?: context.getString(R.string.import_error_generic)})"
                 }
             }
             Triple(imported, markdownDocs.size, errors)
         } catch (e: Exception) {
-            Triple(0, 0, listOf(e.message ?: "Ошибка чтения папки"))
+            Triple(0, 0, listOf(e.message ?: context.getString(R.string.import_error_read_folder)))
         }
     }
 
@@ -732,9 +735,16 @@ class WorkRepository(val context: Context) {
             val destFile = File(destDir, "${UUID.randomUUID()}_$displayName")
             cr.openInputStream(uri)?.use { input ->
                 FileOutputStream(destFile).use { output -> input.copyTo(output) }
-            } ?: return BookImportResult(errorMessage = "Не удалось открыть файл: $displayName")
+            } ?: return BookImportResult(
+                errorMessage = context.getString(R.string.import_error_open_file, displayName)
+            )
             if (!destFile.exists() || destFile.length() <= 0L) {
-                return BookImportResult(errorMessage = "Файл пустой или не был скопирован: $displayName")
+                return BookImportResult(
+                    errorMessage = context.getString(
+                        R.string.import_error_empty_or_not_copied,
+                        displayName
+                    )
+                )
             }
 
             val preview = when (ext) {
@@ -771,11 +781,15 @@ class WorkRepository(val context: Context) {
             if (saveWork(work, recordActivity = false)) {
                 BookImportResult(work = work)
             } else {
-                BookImportResult(errorMessage = "Не удалось сохранить произведение: $displayName")
+                BookImportResult(
+                    errorMessage = context.getString(R.string.import_error_save_work, displayName)
+                )
             }
         } catch (e: Exception) {
             e.printStackTrace()
-            BookImportResult(errorMessage = e.message ?: "Ошибка импорта")
+            BookImportResult(
+                errorMessage = e.message ?: context.getString(R.string.import_error_import_failed)
+            )
         }
     }
 
@@ -820,17 +834,7 @@ class WorkRepository(val context: Context) {
      * Импортирует ранее экспортированные .md из Downloads/MyLibrary и его подкаталогов.
      * Возвращает Pair(успешно импортировано, найдено .md файлов).
      */
-    fun importExportedBackupsFromDownloads(
-        context: Context,
-        booksFolder: String = "Книги",
-        animeFolder: String = "Аниме",
-        mangaFolder: String = "Манга",
-        seriesFolder: String = "Сериалы",
-        bookCoversFolder: String = "Обложки книг",
-        animeCoversFolder: String = "Обложки аниме",
-        mangaCoversFolder: String = "Обложки манги",
-        seriesCoversFolder: String = "Обложки сериалов"
-    ): Pair<Int, Int> {
+    fun importExportedBackupsFromDownloads(context: Context): Pair<Int, Int> {
         return try {
             val externalRoot = Environment.getExternalStorageDirectory()
             val candidateDownloadsDirs = listOfNotNull(
@@ -878,63 +882,23 @@ class WorkRepository(val context: Context) {
                 return 0 to 0
             }
 
-            val candidateDirs = exportDirs
+            // Папки бэкапа называются на языке приложения, поэтому обходим дерево
+            // целиком и опираемся на YAML-шапку, а не на названия каталогов.
+            val mdFiles = exportDirs
                 .flatMap { exportDir ->
-                    listOf(
-                        exportDir,
-                        File(exportDir, booksFolder),
-                        File(exportDir, animeFolder),
-                        File(exportDir, mangaFolder),
-                        File(exportDir, seriesFolder),
-                        File(exportDir, "Books"),
-                        File(exportDir, "Books folder"),
-                        File(exportDir, "Anime"),
-                        File(exportDir, "Anime folder"),
-                        File(exportDir, "Manga"),
-                        File(exportDir, "Manga folder"),
-                        File(exportDir, "TV Series"),
-                        File(exportDir, "Series folder"),
-                        File(exportDir, "Книги"),
-                        File(exportDir, "Аниме"),
-                        File(exportDir, "Манга"),
-                        File(exportDir, "Сериалы")
-                    )
-                }
-                .distinctBy { it.absolutePath }
-                .filter { it.exists() && it.isDirectory }
-
-            val mdFiles = candidateDirs
-                .flatMap { dir ->
-                    dir.listFiles { file -> file.isFile && file.name.endsWith(".md", ignoreCase = true) }
-                        ?.toList()
-                        .orEmpty()
+                    exportDir.walkTopDown()
+                        .filter { it.isFile && it.name.endsWith(".md", ignoreCase = true) }
+                        .toList()
                 }
                 .distinctBy { it.absolutePath }
 
-            val coverDirsByType = exportDirs.associateWith { exportDir ->
-                mapOf(
-                    WorkType.BOOK to resolveCoverDirs(
-                        exportDir,
-                        bookCoversFolder,
-                        *knownCoverFolderNames(WorkType.BOOK).toTypedArray()
-                    ),
-                    WorkType.ANIME to resolveCoverDirs(
-                        exportDir,
-                        animeCoversFolder,
-                        *knownCoverFolderNames(WorkType.ANIME).toTypedArray()
-                    ),
-                    WorkType.MANGA to resolveCoverDirs(
-                        exportDir,
-                        mangaCoversFolder,
-                        *knownCoverFolderNames(WorkType.MANGA).toTypedArray()
-                    ),
-                    WorkType.SERIES to resolveCoverDirs(
-                        exportDir,
-                        seriesCoversFolder,
-                        *knownCoverFolderNames(WorkType.SERIES).toTypedArray()
-                    ),
-                )
-            }
+            val imageFiles = exportDirs
+                .flatMap { exportDir ->
+                    exportDir.walkTopDown()
+                        .filter { it.isFile && isImageName(it.name) }
+                        .toList()
+                }
+                .distinctBy { it.absolutePath }
 
             var imported = 0
             mdFiles.forEach { file ->
@@ -942,17 +906,12 @@ class WorkRepository(val context: Context) {
                     val text = file.readText()
                     val work = parseMarkdownContent(text) ?: return@forEach
                     val hints = parseExportCoverHints(text)
-                    val exportDir = exportDirs.firstOrNull { file.absolutePath.startsWith(it.absolutePath) }
-                    val coverDirs = exportDir?.let { coverDirsByType[it]?.get(work.type) }.orEmpty()
                     val exportBase = hints.exportBase ?: file.name.substringBeforeLast('.')
-                    val coverFiles = coverDirs.flatMap { dir ->
-                        dir.listFiles { f -> f.isFile && isImageName(f.name) }?.toList().orEmpty()
-                    }.distinctBy { it.absolutePath }
                     val importedCoverPaths = importCoversFromFiles(
                         context = context,
                         exportBase = exportBase,
                         exportCoverNames = hints.exportCoverNames,
-                        coverFiles = coverFiles,
+                        coverFiles = imageFiles,
                         workId = work.id,
                     )
                     val workToSave = applyImportedCovers(work, importedCoverPaths)
@@ -1211,14 +1170,10 @@ class WorkRepository(val context: Context) {
         exportCoverNames: List<String>,
         imageDocs: List<TreeDocument>,
         workId: String,
-        workType: WorkType,
     ): List<String> {
-        val scopedDocs = imageDocs.filter { doc ->
-            isInKnownCoverFolder(doc.relativePath, workType) || exportCoverNames.any {
-                doc.name.equals(it, ignoreCase = true)
-            }
-        }
-        val candidates = scopedDocs.ifEmpty { imageDocs }
+        // Обложки ищутся по именам файлов: они уникальны внутри бэкапа,
+        // а папки могут быть названы на любом языке.
+        val candidates = imageDocs
 
         if (exportCoverNames.isNotEmpty()) {
             return exportCoverNames.mapIndexedNotNull { index, fileName ->
@@ -1282,22 +1237,10 @@ class WorkRepository(val context: Context) {
         return work.copy(coverPath = primary, coverPaths = additional)
     }
 
-    private fun resolveCoverDirs(exportDir: File, vararg folderNames: String): List<File> {
-        return folderNames
-            .map { File(exportDir, it) }
-            .distinctBy { it.absolutePath }
-            .filter { it.exists() && it.isDirectory }
-    }
-
     fun exportWorksToDownloads(
-        booksFolder: String = "Книги",
-        animeFolder: String = "Аниме",
-        mangaFolder: String = "Манга",
-        seriesFolder: String = "Сериалы",
-        bookCoversFolder: String = "Обложки книг",
-        animeCoversFolder: String = "Обложки аниме",
-        mangaCoversFolder: String = "Обложки манги",
-        seriesCoversFolder: String = "Обложки сериалов"
+        folders: ExportFolders,
+        statsTexts: StatsExportTexts = StatsExportTexts.english(),
+        statsLocale: Locale = Locale.ENGLISH,
     ): String? {
         return try {
             val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
@@ -1306,22 +1249,17 @@ class WorkRepository(val context: Context) {
                 exportDir.mkdirs()
             }
 
-            // Create subdirectories for each work type
-            val booksDir = File(exportDir, booksFolder)
-            val animeDir = File(exportDir, animeFolder)
-            val mangaDir = File(exportDir, mangaFolder)
-            val seriesDir = File(exportDir, seriesFolder)
-            val coversDir = File(exportDir, bookCoversFolder)
-            val animeCoversDir = File(exportDir, animeCoversFolder)
-            val mangaCoversDir = File(exportDir, mangaCoversFolder)
-            val seriesCoversDir = File(exportDir, seriesCoversFolder)
+            // Folder names come from the app language, so the backup is readable
+            // in the same language the user sees in the UI.
+            val typeDirs = WorkType.values().associateWith { File(exportDir, folders.forType(it)) }
+            val coverDirs = WorkType.values().associateWith { File(exportDir, folders.coversForType(it)) }
 
-            listOf(booksDir, animeDir, mangaDir, seriesDir, coversDir, animeCoversDir, mangaCoversDir, seriesCoversDir).forEach { dir ->
+            (typeDirs.values + coverDirs.values).forEach { dir ->
                 if (!dir.exists()) {
                     dir.mkdirs()
                 }
             }
-            listOf(coversDir, animeCoversDir, mangaCoversDir, seriesCoversDir).forEach { coverDir ->
+            coverDirs.values.forEach { coverDir ->
                 File(coverDir, ".nomedia").takeIf { it.exists() }?.delete()
             }
             val rootNoMedia = File(exportDir, ".nomedia")
@@ -1332,22 +1270,12 @@ class WorkRepository(val context: Context) {
             val usedExportNames = mutableSetOf<String>()
             val works = getAllWorks()
             works.forEach { work ->
-                    val targetDir = when (work.type) {
-                        WorkType.BOOK -> booksDir
-                        WorkType.ANIME -> animeDir
-                        WorkType.MANGA -> mangaDir
-                        WorkType.SERIES -> seriesDir
-                    }
+                    val targetDir = typeDirs.getValue(work.type)
 
                     val base = uniqueExportBase(work.title, work.id, usedExportNames)
                     val destFile = File(targetDir, "$base.md")
 
-                    val coverTargetDir = when (work.type) {
-                        WorkType.BOOK -> coversDir
-                        WorkType.ANIME -> animeCoversDir
-                        WorkType.MANGA -> mangaCoversDir
-                        WorkType.SERIES -> seriesCoversDir
-                    }
+                    val coverTargetDir = coverDirs.getValue(work.type)
                     val exportedCoverNames = mutableListOf<String>()
                     work.allCoverPaths().forEachIndexed { index, coverPath ->
                         val coverFile = File(coverPath)
@@ -1374,7 +1302,7 @@ class WorkRepository(val context: Context) {
             }
 
             val statsFile = File(exportDir, ActivityDeltaLog.EXPORT_FILENAME)
-            activityDeltaLog.exportToFile(statsFile)
+            activityDeltaLog.exportToFile(statsFile, statsTexts, statsLocale)
 
             exportDir.absolutePath
         } catch (e: Exception) {

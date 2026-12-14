@@ -110,6 +110,11 @@
     <string name="notes_tab">ノート</string>
     <string name="import_files">インポート</string>
     <string name="tabs">タブ</string>
+    <string name="tab_name_label">タブ名</string>
+    <string name="tab_icon_label">タブアイコン</string>
+    <string name="tab_customization">カスタマイズ</string>
+    <string name="tab_choose_custom_icon">カスタムアイコンを選択</string>
+    <string name="tab_remove_custom_icon">カスタムアイコンを削除</string>
     <string name="title_placeholder">タイトル</string>
     <string name="start_typing">入力を開始…</string>
     <string name="symbol">文字</string>
@@ -146,6 +151,10 @@
     <string name="sort_newest">最新</string>
     <string name="sort_by_title">タイトル順 (A→Z)</string>
     <string name="sort_by_title_desc">タイトル逆順 (Z→A)</string>
+    <string name="sort_year_desc">年順（新しい）</string>
+    <string name="sort_year_asc">年順（古い）</string>
+    <string name="sort_added_desc">追加日順（新しい）</string>
+    <string name="sort_added_asc">追加日順（古い）</string>
     <string name="sort_by_author">著者順</string>
     <string name="sort_by_genre">ジャンル順</string>
     <string name="sort_by_tag">タグ順</string>
@@ -288,4 +297,28 @@
     <string name="filter_items_hint">検索…</string>
     <string name="no_items_found">項目が見つかりません</string>
     <string name="works_count_label">%1$d 作品</string>
+
+    <!-- Export folders, import errors and statistics export -->
+    <string name="export_folder_books">本</string>
+    <string name="export_folder_anime">アニメ</string>
+    <string name="export_folder_manga">マンガ</string>
+    <string name="export_folder_series">シリーズ</string>
+    <string name="captcha_dialog_title">セキュリティチェック（キャプチャ）</string>
+    <string name="close">閉じる</string>
+    <string name="import_error_empty_file">%1$s（空のファイル）</string>
+    <string name="import_error_invalid_markdown">%1$s（不正な Markdown）</string>
+    <string name="import_error_save_failed">%1$s（保存できませんでした）</string>
+    <string name="import_error_generic">エラー</string>
+    <string name="import_error_read_folder">フォルダを読み込めませんでした</string>
+    <string name="import_error_open_file">ファイルを開けませんでした: %1$s</string>
+    <string name="import_error_empty_or_not_copied">ファイルが空か、コピーされていません: %1$s</string>
+    <string name="import_error_save_work">作品を保存できませんでした: %1$s</string>
+    <string name="import_error_import_failed">インポートに失敗しました</string>
+    <string name="stats_export_title">MyLibrary — アクティビティ統計</string>
+    <string name="stats_export_format_note">表の1行目がキー、以降が値です（区切り: | ）</string>
+    <string name="stats_export_heatmap_note">ヒートマップ — 日単位のみ</string>
+    <string name="stats_export_activity_note">期間ごとのアクティビティ</string>
+    <string name="stats_export_days">日</string>
+    <string name="stats_export_weeks">週</string>
+    <string name="stats_export_months">月</string>
 </resources>

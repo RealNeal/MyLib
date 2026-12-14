@@ -51,6 +51,7 @@ class LibraryDatabaseHelper private constructor(context: Context) :
                 link2 TEXT,
                 links_json TEXT,
                 author TEXT,
+                created_at INTEGER,
                 updated_at INTEGER,
                 genres_json TEXT,
                 tags_json TEXT
@@ -78,7 +79,16 @@ class LibraryDatabaseHelper private constructor(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Миграции схемы БД
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE $TABLE_WORKS ADD COLUMN created_at INTEGER")
+            // Старые записи не имели даты добавления. Последнее известное изменение
+            // является наиболее безопасной оценкой, а для совсем старых строк — now.
+            db.execSQL(
+                "UPDATE $TABLE_WORKS SET created_at = " +
+                    "COALESCE(updated_at, CAST(strftime('%s','now') AS INTEGER) * 1000) " +
+                    "WHERE created_at IS NULL"
+            )
+        }
     }
 
     // --- Операции с таблицей Works ---
@@ -341,6 +351,7 @@ class LibraryDatabaseHelper private constructor(context: Context) :
             put("link2", work.link2)
             put("links_json", work.links.toJsonString())
             put("author", work.author)
+            put("created_at", work.createdAt)
             put("updated_at", work.updatedAt)
             put("genres_json", work.genres.toJsonString())
             put("tags_json", work.tags.toJsonString())
@@ -388,6 +399,7 @@ class LibraryDatabaseHelper private constructor(context: Context) :
                 link2 = cursor.getStringOrNull("link2"),
                 links = parseStringList(cursor.getStringOrNull("links_json")),
                 author = cursor.getStringOrNull("author"),
+                createdAt = cursor.getLongOrNull("created_at"),
                 updatedAt = cursor.getLongOrNull("updated_at"),
                 genres = parseStringList(cursor.getStringOrNull("genres_json")),
                 tags = parseStringList(cursor.getStringOrNull("tags_json"))
@@ -497,7 +509,7 @@ class LibraryDatabaseHelper private constructor(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "library.db"
-        private const val DATABASE_VERSION = 1
+        private const val DATABASE_VERSION = 2
 
         const val TABLE_WORKS = "works"
         const val TABLE_ACTIVITY_EVENTS = "activity_events"

@@ -52,12 +52,12 @@ fun SortOrderChip(
 
     val label = when (sortOrder) {
         SortOrder.RECENT -> stringResource(R.string.sort_recent)
-        SortOrder.NEWEST -> stringResource(R.string.sort_newest)
         SortOrder.TITLE -> stringResource(R.string.sort_by_title)
         SortOrder.TITLE_DESC -> stringResource(R.string.sort_by_title_desc)
-        SortOrder.AUTHOR -> stringResource(R.string.sort_by_author)
-        SortOrder.GENRE -> stringResource(R.string.sort_by_genre)
-        SortOrder.TAG -> stringResource(R.string.sort_by_tag)
+        SortOrder.YEAR_DESC -> stringResource(R.string.sort_year_desc)
+        SortOrder.YEAR_ASC -> stringResource(R.string.sort_year_asc)
+        SortOrder.ADDED_DESC -> stringResource(R.string.sort_added_desc)
+        SortOrder.ADDED_ASC -> stringResource(R.string.sort_added_asc)
     }
 
     Box {
@@ -106,12 +106,12 @@ fun SortOrderChip(
         ) {
             val sortOptions = listOf(
                 SortOrder.RECENT to stringResource(R.string.sort_recent),
-                SortOrder.NEWEST to stringResource(R.string.sort_newest),
                 SortOrder.TITLE to stringResource(R.string.sort_by_title),
                 SortOrder.TITLE_DESC to stringResource(R.string.sort_by_title_desc),
-                SortOrder.AUTHOR to stringResource(R.string.sort_by_author),
-                SortOrder.GENRE to stringResource(R.string.sort_by_genre),
-                SortOrder.TAG to stringResource(R.string.sort_by_tag)
+                SortOrder.YEAR_DESC to stringResource(R.string.sort_year_desc),
+                SortOrder.YEAR_ASC to stringResource(R.string.sort_year_asc),
+                SortOrder.ADDED_DESC to stringResource(R.string.sort_added_desc),
+                SortOrder.ADDED_ASC to stringResource(R.string.sort_added_asc)
             )
 
             CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {

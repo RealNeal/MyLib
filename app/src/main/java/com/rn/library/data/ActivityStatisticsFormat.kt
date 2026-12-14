@@ -1,11 +1,49 @@
-﻿package com.rn.library.data
+package com.rn.library.data
 
+import android.content.Context
+import com.rn.library.R
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 import kotlin.math.roundToInt
+
+/**
+ * Подписи для файла статистики. Передаются из UI, чтобы экспорт
+ * был на языке приложения, а не всегда на русском.
+ */
+data class StatsExportTexts(
+    val title: String,
+    val formatNote: String,
+    val heatmapNote: String,
+    val activityNote: String,
+    val days: String,
+    val weeks: String,
+    val months: String,
+) {
+    companion object {
+        fun from(context: Context) = StatsExportTexts(
+            title = context.getString(R.string.stats_export_title),
+            formatNote = context.getString(R.string.stats_export_format_note),
+            heatmapNote = context.getString(R.string.stats_export_heatmap_note),
+            activityNote = context.getString(R.string.stats_export_activity_note),
+            days = context.getString(R.string.stats_export_days),
+            weeks = context.getString(R.string.stats_export_weeks),
+            months = context.getString(R.string.stats_export_months),
+        )
+
+        fun english() = StatsExportTexts(
+            title = "MyLibrary — activity statistics",
+            formatNote = "The first table row holds the keys, the rows below hold the values (separator: | )",
+            heatmapNote = "Heatmap — by days only",
+            activityNote = "Activity by periods",
+            days = "Days",
+            weeks = "Weeks",
+            months = "Months",
+        )
+    }
+}
 
 /**
  * Человекочитаемый экспорт/импорт статистики (format=2).
@@ -28,20 +66,23 @@ object ActivityStatisticsFormat {
         val watchedUnits: Double
     )
 
-    fun buildExportText(events: List<ActivityDeltaEvent>): String {
+    fun buildExportText(
+        events: List<ActivityDeltaEvent>,
+        texts: StatsExportTexts = StatsExportTexts.english(),
+        locale: Locale = Locale.ENGLISH,
+    ): String {
         val entries = buildDailyEntries(events)
         val today = LocalDate.now()
         val weekStart = today.with(TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
-        val locale = Locale.forLanguageTag("ru-RU")
 
         return buildString {
-            appendLine("# MyLibrary — статистика активности")
+            appendLine("# ${texts.title}")
             appendLine("# format=$FORMAT_VERSION")
-            appendLine("# Первая строка таблицы — ключи, ниже — значения (разделитель | )")
+            appendLine("# ${texts.formatNote}")
             appendLine()
 
             appendLine(SECTION_HEATMAP)
-            appendLine("# Heatmap — только по дням")
+            appendLine("# ${texts.heatmapNote}")
             appendLine()
             appendTable(
                 entries.sortedBy { it.date }.map { e ->
@@ -60,18 +101,18 @@ object ActivityStatisticsFormat {
             appendLine()
 
             appendLine(SECTION_ACTIVITY)
-            appendLine("# Активность по периодам")
+            appendLine("# ${texts.activityNote}")
             appendLine()
 
-            appendLine("## Дни")
+            appendLine("## ${texts.days}")
             appendTable(buildActivityDayRows(entries, weekStart, locale))
             appendLine()
 
-            appendLine("## Недели")
+            appendLine("## ${texts.weeks}")
             appendTable(buildActivityWeekRows(entries, weekStart))
             appendLine()
 
-            appendLine("## Месяцы")
+            appendLine("## ${texts.months}")
             appendTable(buildActivityMonthRows(entries, today.year, locale))
         }.trimEnd() + "\n"
     }

@@ -9,6 +9,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.rn.library.MyLibraryApp
+import com.rn.library.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -257,13 +258,13 @@ object CloudflareBypasser {
                                         gravity = android.view.Gravity.CENTER_VERTICAL
                                     }
                                     val titleText = android.widget.TextView(activity).apply {
-                                        text = "Проверка защиты (капча)"
+                                        text = activity.getString(R.string.captcha_dialog_title)
                                         setTextColor(android.graphics.Color.WHITE)
                                         textSize = 15f
                                         layoutParams = android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f)
                                     }
                                     val closeBtn = android.widget.Button(activity).apply {
-                                        text = "Закрыть"
+                                        text = activity.getString(R.string.close)
                                         setOnClickListener { finish(null) }
                                     }
                                     header.addView(titleText)

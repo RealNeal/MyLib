@@ -110,6 +110,11 @@
     <string name="notes_tab">Notes</string>
     <string name="import_files">Import</string>
     <string name="tabs">Tabs</string>
+    <string name="tab_name_label">Tab name</string>
+    <string name="tab_icon_label">Tab icon</string>
+    <string name="tab_customization">Customization</string>
+    <string name="tab_choose_custom_icon">Choose custom icon</string>
+    <string name="tab_remove_custom_icon">Remove custom icon</string>
     <string name="title_placeholder">Title</string>
     <string name="start_typing">Start typing…</string>
     <string name="symbol">symbol</string>
@@ -146,6 +151,10 @@
     <string name="sort_newest">Newest</string>
     <string name="sort_by_title">By title (A→Z)</string>
     <string name="sort_by_title_desc">By title (Z→A)</string>
+    <string name="sort_year_desc">By year (newest)</string>
+    <string name="sort_year_asc">By year (oldest)</string>
+    <string name="sort_added_desc">By date added (newest)</string>
+    <string name="sort_added_asc">By date added (oldest)</string>
     <string name="sort_by_author">By author</string>
     <string name="sort_by_genre">By genre</string>
     <string name="sort_by_tag">By tag</string>
@@ -288,4 +297,28 @@
     <string name="filter_items_hint">Search…</string>
     <string name="no_items_found">No items found</string>
     <string name="works_count_label">%1$d works</string>
+
+    <!-- Export folders, import errors and statistics export -->
+    <string name="export_folder_books">Books</string>
+    <string name="export_folder_anime">Anime</string>
+    <string name="export_folder_manga">Manga</string>
+    <string name="export_folder_series">TV Series</string>
+    <string name="captcha_dialog_title">Security check (captcha)</string>
+    <string name="close">Close</string>
+    <string name="import_error_empty_file">%1$s (empty file)</string>
+    <string name="import_error_invalid_markdown">%1$s (invalid markdown)</string>
+    <string name="import_error_save_failed">%1$s (could not save)</string>
+    <string name="import_error_generic">error</string>
+    <string name="import_error_read_folder">Could not read the folder</string>
+    <string name="import_error_open_file">Could not open the file: %1$s</string>
+    <string name="import_error_empty_or_not_copied">The file is empty or was not copied: %1$s</string>
+    <string name="import_error_save_work">Could not save the work: %1$s</string>
+    <string name="import_error_import_failed">Import failed</string>
+    <string name="stats_export_title">MyLibrary — activity statistics</string>
+    <string name="stats_export_format_note">The first table row holds the keys, the rows below hold the values (separator: | )</string>
+    <string name="stats_export_heatmap_note">Heatmap — by days only</string>
+    <string name="stats_export_activity_note">Activity by periods</string>
+    <string name="stats_export_days">Days</string>
+    <string name="stats_export_weeks">Weeks</string>
+    <string name="stats_export_months">Months</string>
 </resources>

@@ -27,6 +27,9 @@ object AppSettings {
     private const val KEY_USE_CUSTOM_BUTTON_COLOR = "use_custom_button_color"
     private const val KEY_CUSTOM_BUTTON_COLOR_ARGB = "custom_button_color_argb"
     private const val KEY_SEARCH_OTHER_SOURCES = "search_other_sources"
+    private const val KEY_TAB_LABEL_PREFIX = "tab_label_"
+    private const val KEY_TAB_ICON_PREFIX = "tab_icon_"
+    private const val KEY_TAB_ICON_URI_PREFIX = "tab_icon_uri_"
 
     /**
      * Возвращает шаг инкремента для числовых полей.
@@ -216,6 +219,44 @@ object AppSettings {
     fun setSearchOtherSourcesEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
             putBoolean(KEY_SEARCH_OTHER_SOURCES, enabled)
+        }
+    }
+
+    fun getTabLabel(context: Context, tabKey: String): String? {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_TAB_LABEL_PREFIX + tabKey, null)
+            ?.takeIf { it.isNotBlank() }
+    }
+
+    fun setTabLabel(context: Context, tabKey: String, label: String?) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
+            if (label.isNullOrBlank()) remove(KEY_TAB_LABEL_PREFIX + tabKey)
+            else putString(KEY_TAB_LABEL_PREFIX + tabKey, label.trim().take(32))
+        }
+    }
+
+    fun getTabIcon(context: Context, tabKey: String): String? {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_TAB_ICON_PREFIX + tabKey, null)
+    }
+
+    fun setTabIcon(context: Context, tabKey: String, iconKey: String?) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
+            if (iconKey.isNullOrBlank()) remove(KEY_TAB_ICON_PREFIX + tabKey)
+            else putString(KEY_TAB_ICON_PREFIX + tabKey, iconKey)
+        }
+    }
+
+    fun getTabIconUri(context: Context, tabKey: String): String? {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_TAB_ICON_URI_PREFIX + tabKey, null)
+            ?.takeIf { it.isNotBlank() }
+    }
+
+    fun setTabIconUri(context: Context, tabKey: String, uri: String?) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
+            if (uri.isNullOrBlank()) remove(KEY_TAB_ICON_URI_PREFIX + tabKey)
+            else putString(KEY_TAB_ICON_URI_PREFIX + tabKey, uri)
         }
     }
 

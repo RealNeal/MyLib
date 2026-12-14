@@ -71,6 +71,7 @@ data class Work(
     val link2: String? = null,            // Secondary link to the work
     val links: List<String> = emptyList(), // All links to the work
     val author: String? = null,           // Author of the work
+    val createdAt: Long? = null,          // Date added to the library (epoch millis)
     val updatedAt: Long? = null,          // Last update timestamp (epoch millis)
     val genres: List<String> = emptyList(), // Genres of the work
     val tags: List<String> = emptyList()    // Tags of the work

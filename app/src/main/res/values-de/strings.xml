@@ -110,6 +110,11 @@
     <string name="notes_tab">Notizen</string>
     <string name="import_files">Importieren</string>
     <string name="tabs">Tabs</string>
+    <string name="tab_name_label">Tab-Name</string>
+    <string name="tab_icon_label">Tab-Symbol</string>
+    <string name="tab_customization">Anpassung</string>
+    <string name="tab_choose_custom_icon">Eigenes Symbol wählen</string>
+    <string name="tab_remove_custom_icon">Eigenes Symbol entfernen</string>
     <string name="title_placeholder">Titel</string>
     <string name="start_typing">Tippen beginnen…</string>
     <string name="symbol">Zeichen</string>
@@ -146,6 +151,10 @@
     <string name="sort_newest">Neueste</string>
     <string name="sort_by_title">Nach Titel (A→Z)</string>
     <string name="sort_by_title_desc">Nach Titel (Z→A)</string>
+    <string name="sort_year_desc">Nach Jahr (neueste)</string>
+    <string name="sort_year_asc">Nach Jahr (älteste)</string>
+    <string name="sort_added_desc">Nach Hinzufügedatum (neueste)</string>
+    <string name="sort_added_asc">Nach Hinzufügedatum (älteste)</string>
     <string name="sort_by_author">Nach Autor</string>
     <string name="sort_by_genre">Nach Genre</string>
     <string name="sort_by_tag">Nach Tag</string>
@@ -288,4 +297,28 @@
     <string name="filter_items_hint">Suchen…</string>
     <string name="no_items_found">Keine Elemente gefunden</string>
     <string name="works_count_label">%1$d Werke</string>
+
+    <!-- Export folders, import errors and statistics export -->
+    <string name="export_folder_books">Bücher</string>
+    <string name="export_folder_anime">Anime</string>
+    <string name="export_folder_manga">Manga</string>
+    <string name="export_folder_series">Serien</string>
+    <string name="captcha_dialog_title">Sicherheitsprüfung (Captcha)</string>
+    <string name="close">Schließen</string>
+    <string name="import_error_empty_file">%1$s (leere Datei)</string>
+    <string name="import_error_invalid_markdown">%1$s (ungültiges Markdown)</string>
+    <string name="import_error_save_failed">%1$s (Speichern fehlgeschlagen)</string>
+    <string name="import_error_generic">Fehler</string>
+    <string name="import_error_read_folder">Ordner konnte nicht gelesen werden</string>
+    <string name="import_error_open_file">Datei konnte nicht geöffnet werden: %1$s</string>
+    <string name="import_error_empty_or_not_copied">Die Datei ist leer oder wurde nicht kopiert: %1$s</string>
+    <string name="import_error_save_work">Werk konnte nicht gespeichert werden: %1$s</string>
+    <string name="import_error_import_failed">Import fehlgeschlagen</string>
+    <string name="stats_export_title">MyLibrary — Aktivitätsstatistik</string>
+    <string name="stats_export_format_note">Die erste Tabellenzeile enthält die Schlüssel, darunter die Werte (Trennzeichen: | )</string>
+    <string name="stats_export_heatmap_note">Heatmap — nur nach Tagen</string>
+    <string name="stats_export_activity_note">Aktivität nach Zeiträumen</string>
+    <string name="stats_export_days">Tage</string>
+    <string name="stats_export_weeks">Wochen</string>
+    <string name="stats_export_months">Monate</string>
 </resources>

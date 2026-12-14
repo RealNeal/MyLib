@@ -1,9 +1,11 @@
 package com.rn.library.ui.screens
 
 import android.content.res.Configuration
+import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -12,6 +14,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -68,6 +72,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.rn.library.R
 import com.rn.library.data.WorkRepository
 import com.rn.library.ui.AppSettings
@@ -77,12 +82,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
 import com.rn.library.ui.components.ColorPickerDialog
 import com.rn.library.ui.components.RainbowColorWheelButton
+import com.rn.library.ui.components.TabIconOption
 import com.rn.library.ui.components.bottomNavigationClearance
 import com.rn.library.ui.theme.AppButtonColor
 import com.rn.library.ui.theme.FieldHighlightColor
 import com.rn.library.ui.theme.IconTextColor
 import com.rn.library.ui.theme.MainBackgroundColor
 import com.rn.library.ui.theme.TitleColorBetween
+import coil.compose.rememberAsyncImagePainter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -128,6 +135,12 @@ fun SettingsScreen(
     onMangaTabEnabledChange: (Boolean) -> Unit,
     tvSeriesTabEnabled: Boolean,
     onTvSeriesTabEnabledChange: (Boolean) -> Unit,
+    tabLabels: Map<String, String?> = emptyMap(),
+    onTabLabelChange: (String, String?) -> Unit = { _, _ -> },
+    tabIconKeys: Map<String, String?> = emptyMap(),
+    onTabIconChange: (String, String?) -> Unit = { _, _ -> },
+    tabIconUris: Map<String, String?> = emptyMap(),
+    onTabIconUriChange: (String, String?) -> Unit = { _, _ -> },
     isGridView: Boolean = false,
     onGridViewChange: (Boolean) -> Unit = {},
     onOpenGenreTagScreen: () -> Unit = {},
@@ -161,6 +174,25 @@ fun SettingsScreen(
     var checkingUpdates by remember { mutableStateOf(false) }
     var availableRelease by remember { mutableStateOf<com.rn.library.update.GitHubRelease?>(null) }
     var activeSettingsColorPicker by remember { mutableStateOf<SettingsColorTarget?>(null) }
+    var customizationDialogVisible by remember { mutableStateOf(false) }
+    var pendingTabIconKey by remember { mutableStateOf<String?>(null) }
+    val customIconPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val tabKey = pendingTabIconKey
+        if (uri != null && tabKey != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: SecurityException) {
+                // Some document providers do not offer persistable permissions.
+            }
+            onTabIconUriChange(tabKey, uri.toString())
+        }
+        pendingTabIconKey = null
+    }
     val scrollState = rememberScrollState()
 
     BackHandler(onBack = onBack)
@@ -260,6 +292,28 @@ fun SettingsScreen(
                     tabSwitchRow(stringResource(R.string.tab_anime), animeTabEnabled, onAnimeTabEnabledChange, currentTheme, dynamicColorsEnabled, settingsCardTextColor)
                     tabSwitchRow(stringResource(R.string.tab_manga), mangaTabEnabled, onMangaTabEnabledChange, currentTheme, dynamicColorsEnabled, settingsCardTextColor)
                     tabSwitchRow(stringResource(R.string.tab_series), tvSeriesTabEnabled, onTvSeriesTabEnabledChange, currentTheme, dynamicColorsEnabled, settingsCardTextColor)
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { customizationDialogVisible = true }
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.tab_customization),
+                            color = settingsCardTextColor,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = stringResource(R.string.tab_customization),
+                            tint = settingsCardTextColor
+                        )
+                    }
                 }
             }
 
@@ -650,6 +704,24 @@ fun SettingsScreen(
         }
     }
 
+    if (customizationDialogVisible) {
+        TabCustomizationDialog(
+            tabLabels = tabLabels,
+            tabIconKeys = tabIconKeys,
+            tabIconUris = tabIconUris,
+            textColor = settingsCardTextColor,
+            insetColor = settingsInsetSurfaceColor,
+            onDismiss = { customizationDialogVisible = false },
+            onLabelChange = onTabLabelChange,
+            onIconChange = onTabIconChange,
+            onCustomIconChange = onTabIconUriChange,
+            onPickCustomIcon = { tabKey ->
+                pendingTabIconKey = tabKey
+                customIconPickerLauncher.launch(arrayOf("image/*"))
+            }
+        )
+    }
+
 
         availableRelease?.let { release ->
             AlertDialog(
@@ -791,6 +863,129 @@ fun SettingsScreen(
 }
 
 @Composable
+private fun TabCustomizationDialog(
+    tabLabels: Map<String, String?>,
+    tabIconKeys: Map<String, String?>,
+    tabIconUris: Map<String, String?>,
+    textColor: Color,
+    insetColor: Color,
+    onDismiss: () -> Unit,
+    onLabelChange: (String, String?) -> Unit,
+    onIconChange: (String, String?) -> Unit,
+    onCustomIconChange: (String, String?) -> Unit,
+    onPickCustomIcon: (String) -> Unit
+) {
+    val scrollState = rememberScrollState()
+
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = insetColor)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.tab_customization),
+                        color = textColor,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    TextButton(onClick = onDismiss) {
+                        Text(stringResource(R.string.close))
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 600.dp)
+                        .verticalScroll(scrollState),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    tabCustomizationRow(
+                        defaultLabel = stringResource(R.string.tab_books),
+                        defaultIconKey = "menu_book",
+                        customLabel = tabLabels["books"],
+                        customIconKey = tabIconKeys["books"],
+                        customIconUri = tabIconUris["books"],
+                        textColor = textColor,
+                        insetColor = insetColor,
+                        onLabelChange = { onLabelChange("books", it) },
+                        onIconChange = { onIconChange("books", it) },
+                        onCustomIconChange = { onCustomIconChange("books", it) },
+                        onPickCustomIcon = { onPickCustomIcon("books") }
+                    )
+                    tabCustomizationRow(
+                        defaultLabel = stringResource(R.string.tab_anime),
+                        defaultIconKey = "movie",
+                        customLabel = tabLabels["anime"],
+                        customIconKey = tabIconKeys["anime"],
+                        customIconUri = tabIconUris["anime"],
+                        textColor = textColor,
+                        insetColor = insetColor,
+                        onLabelChange = { onLabelChange("anime", it) },
+                        onIconChange = { onIconChange("anime", it) },
+                        onCustomIconChange = { onCustomIconChange("anime", it) },
+                        onPickCustomIcon = { onPickCustomIcon("anime") }
+                    )
+                    tabCustomizationRow(
+                        defaultLabel = stringResource(R.string.tab_manga),
+                        defaultIconKey = "auto_stories",
+                        customLabel = tabLabels["manga"],
+                        customIconKey = tabIconKeys["manga"],
+                        customIconUri = tabIconUris["manga"],
+                        textColor = textColor,
+                        insetColor = insetColor,
+                        onLabelChange = { onLabelChange("manga", it) },
+                        onIconChange = { onIconChange("manga", it) },
+                        onCustomIconChange = { onCustomIconChange("manga", it) },
+                        onPickCustomIcon = { onPickCustomIcon("manga") }
+                    )
+                    tabCustomizationRow(
+                        defaultLabel = stringResource(R.string.tab_series),
+                        defaultIconKey = "tv",
+                        customLabel = tabLabels["series"],
+                        customIconKey = tabIconKeys["series"],
+                        customIconUri = tabIconUris["series"],
+                        textColor = textColor,
+                        insetColor = insetColor,
+                        onLabelChange = { onLabelChange("series", it) },
+                        onIconChange = { onIconChange("series", it) },
+                        onCustomIconChange = { onCustomIconChange("series", it) },
+                        onPickCustomIcon = { onPickCustomIcon("series") }
+                    )
+                    tabCustomizationRow(
+                        defaultLabel = stringResource(R.string.profile),
+                        defaultIconKey = "person",
+                        customLabel = tabLabels["profile"],
+                        customIconKey = tabIconKeys["profile"],
+                        customIconUri = tabIconUris["profile"],
+                        textColor = textColor,
+                        insetColor = insetColor,
+                        onLabelChange = { onLabelChange("profile", it) },
+                        onIconChange = { onIconChange("profile", it) },
+                        onCustomIconChange = { onCustomIconChange("profile", it) },
+                        onPickCustomIcon = { onPickCustomIcon("profile") }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun tabSwitchRow(
     label: String,
     checked: Boolean,
@@ -810,6 +1005,131 @@ private fun tabSwitchRow(
             onCheckedChange = onCheckedChange,
             colors = switchColors(currentTheme, dynamicColorsEnabled)
         )
+    }
+}
+
+@Composable
+private fun tabCustomizationRow(
+    defaultLabel: String,
+    defaultIconKey: String,
+    customLabel: String?,
+    customIconKey: String?,
+    customIconUri: String?,
+    textColor: Color,
+    insetColor: Color,
+    onLabelChange: (String?) -> Unit,
+    onIconChange: (String?) -> Unit,
+    onCustomIconChange: (String?) -> Unit,
+    onPickCustomIcon: () -> Unit
+) {
+    val selectedIconKey = customIconKey ?: defaultIconKey
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = defaultLabel,
+            color = textColor,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium
+        )
+        OutlinedTextField(
+            value = customLabel.orEmpty(),
+            onValueChange = onLabelChange,
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            label = { Text(stringResource(R.string.tab_name_label)) },
+            placeholder = { Text(defaultLabel) },
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = insetColor,
+                unfocusedContainerColor = insetColor,
+                focusedIndicatorColor = FieldHighlightColor(),
+                unfocusedIndicatorColor = textColor.copy(alpha = 0.4f),
+                focusedTextColor = textColor,
+                unfocusedTextColor = textColor,
+                focusedLabelColor = FieldHighlightColor(),
+                unfocusedLabelColor = textColor.copy(alpha = 0.75f),
+                cursorColor = FieldHighlightColor()
+            )
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stringResource(R.string.tab_icon_label),
+                color = textColor.copy(alpha = 0.85f),
+                fontSize = 14.sp
+            )
+            TextButton(onClick = onPickCustomIcon) {
+                Text(stringResource(R.string.tab_choose_custom_icon))
+            }
+        }
+        if (!customIconUri.isNullOrBlank()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Image(
+                        painter = rememberAsyncImagePainter(model = customIconUri),
+                        contentDescription = stringResource(R.string.tab_choose_custom_icon),
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(insetColor)
+                            .padding(6.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.tab_choose_custom_icon),
+                        color = textColor,
+                        fontSize = 13.sp
+                    )
+                }
+                TextButton(onClick = { onCustomIconChange(null) }) {
+                    Text(stringResource(R.string.tab_remove_custom_icon))
+                }
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            TabIconOption.entries.forEach { option ->
+                val isSelected = customIconUri.isNullOrBlank() && option.key == selectedIconKey
+                IconButton(
+                    onClick = {
+                        onCustomIconChange(null)
+                        onIconChange(option.key)
+                    },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (isSelected) FieldHighlightColor().copy(alpha = 0.25f) else insetColor)
+                        .border(
+                            width = if (isSelected) 2.dp else 1.dp,
+                            color = if (isSelected) FieldHighlightColor() else textColor.copy(alpha = 0.3f),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                ) {
+                    Icon(
+                        imageVector = option.icon,
+                        contentDescription = option.key,
+                        tint = if (isSelected) FieldHighlightColor() else textColor
+                    )
+                }
+            }
+        }
     }
 }
 

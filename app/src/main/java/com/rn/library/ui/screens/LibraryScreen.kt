@@ -82,6 +82,7 @@ import com.rn.library.R
 import com.rn.library.ui.Language
 import com.rn.library.ui.rememberLanguageState
 import com.rn.library.ui.LanguageState
+import com.rn.library.ui.AppSettings
 import com.rn.library.ui.workStatusLabel
 import com.rn.library.ui.workTypeLabel
 import com.rn.library.ui.components.ActivityStatsConfirmDialog
@@ -107,12 +108,12 @@ import java.io.File
 // Порядок сортировки списка произведений
 enum class SortOrder {
     RECENT,
-    NEWEST,
     TITLE,
     TITLE_DESC,
-    AUTHOR,
-    GENRE,
-    TAG
+    YEAR_DESC,
+    YEAR_ASC,
+    ADDED_DESC,
+    ADDED_ASC
 }
 
 private fun sortWorks(list: List<Work>, sortOrder: SortOrder): List<Work> {
@@ -121,9 +122,20 @@ private fun sortWorks(list: List<Work>, sortOrder: SortOrder): List<Work> {
             compareByDescending<Work> { it.updatedAt ?: 0L }
                 .thenBy { it.title.lowercase() }
         )
-        SortOrder.NEWEST -> list.sortedWith(
+        SortOrder.YEAR_DESC -> list.sortedWith(
             compareByDescending<Work> { it.year ?: 0 }
-                .thenByDescending { it.updatedAt ?: 0L }
+                .thenBy { it.title.lowercase() }
+        )
+        SortOrder.YEAR_ASC -> list.sortedWith(
+            compareBy<Work> { it.year ?: Int.MAX_VALUE }
+                .thenBy { it.title.lowercase() }
+        )
+        SortOrder.ADDED_DESC -> list.sortedWith(
+            compareByDescending<Work> { it.createdAt ?: 0L }
+                .thenBy { it.title.lowercase() }
+        )
+        SortOrder.ADDED_ASC -> list.sortedWith(
+            compareBy<Work> { it.createdAt ?: Long.MAX_VALUE }
                 .thenBy { it.title.lowercase() }
         )
         SortOrder.TITLE -> list.sortedWith(
@@ -131,18 +143,6 @@ private fun sortWorks(list: List<Work>, sortOrder: SortOrder): List<Work> {
         )
         SortOrder.TITLE_DESC -> list.sortedWith(
             compareByDescending<Work> { it.title.lowercase() }
-        )
-        SortOrder.AUTHOR -> list.sortedWith(
-            compareBy<Work> { it.author?.lowercase() ?: "\uFFFF" }
-                .thenBy { it.title.lowercase() }
-        )
-        SortOrder.GENRE -> list.sortedWith(
-            compareBy<Work> { it.genres.firstOrNull()?.lowercase() ?: "\uFFFF" }
-                .thenBy { it.title.lowercase() }
-        )
-        SortOrder.TAG -> list.sortedWith(
-            compareBy<Work> { it.tags.firstOrNull()?.lowercase() ?: "\uFFFF" }
-                .thenBy { it.title.lowercase() }
         )
     }
 }
@@ -450,9 +450,15 @@ fun LibraryScreen(
     var sortOrder by remember {
         mutableStateOf(
             try {
-                SortOrder.valueOf(
-                    prefs.getString("sort_order", SortOrder.RECENT.name) ?: SortOrder.RECENT.name
-                )
+                when (prefs.getString("sort_order", SortOrder.RECENT.name)) {
+                    // Migrate the pre-existing modes to their explicit names.
+                    "RECENT" -> SortOrder.RECENT
+                    "NEWEST" -> SortOrder.RECENT
+                    else -> SortOrder.valueOf(
+                        prefs.getString("sort_order", SortOrder.RECENT.name)
+                            ?: SortOrder.RECENT.name
+                    )
+                }
             } catch (e: Exception) {
                 SortOrder.RECENT
             }
@@ -471,6 +477,43 @@ fun LibraryScreen(
     }
     var tvSeriesTabEnabled by remember {
         mutableStateOf(prefs.getBoolean("tab_tv_enabled", true))
+    }
+
+    var tabLabels by remember {
+        mutableStateOf(
+            listOf("books", "anime", "manga", "series", "profile")
+                .associateWith { AppSettings.getTabLabel(context, it) }
+        )
+    }
+    var tabIconKeys by remember {
+        mutableStateOf(
+            listOf("books", "anime", "manga", "series", "profile")
+                .associateWith { AppSettings.getTabIcon(context, it) }
+        )
+    }
+    var tabIconUris by remember {
+        mutableStateOf(
+            listOf("books", "anime", "manga", "series", "profile")
+                .associateWith { AppSettings.getTabIconUri(context, it) }
+        )
+    }
+
+    fun updateTabLabel(key: String, value: String?) {
+        val normalized = value?.trim()?.take(32)?.takeIf { it.isNotBlank() }
+        tabLabels = tabLabels.toMutableMap().apply { put(key, normalized) }
+        AppSettings.setTabLabel(context, key, normalized)
+    }
+
+    fun updateTabIcon(key: String, value: String?) {
+        tabIconKeys = tabIconKeys.toMutableMap().apply { put(key, value) }
+        AppSettings.setTabIcon(context, key, value)
+        tabIconUris = tabIconUris.toMutableMap().apply { put(key, null) }
+        AppSettings.setTabIconUri(context, key, null)
+    }
+
+    fun updateTabIconUri(key: String, value: String?) {
+        tabIconUris = tabIconUris.toMutableMap().apply { put(key, value) }
+        AppSettings.setTabIconUri(context, key, value)
     }
 
     // Режим отображения произведений: список (false) или блоки (true)
@@ -1175,6 +1218,12 @@ fun LibraryScreen(
                                                         )
                                                     }
                                                 },
+                                                tabLabels = tabLabels,
+                                                onTabLabelChange = { key, value -> updateTabLabel(key, value) },
+                                                tabIconKeys = tabIconKeys,
+                                                onTabIconChange = { key, value -> updateTabIcon(key, value) },
+                                                tabIconUris = tabIconUris,
+                                                onTabIconUriChange = { key, value -> updateTabIconUri(key, value) },
                                                 isGridView = isGridView,
                                                 onGridViewChange = { asGrid ->
                                                     isGridView = asGrid
@@ -1418,6 +1467,9 @@ fun LibraryScreen(
                             animeEnabled = animeTabEnabled,
                             mangaEnabled = mangaTabEnabled,
                             tvSeriesEnabled = tvSeriesTabEnabled,
+                            labelOverrides = tabLabels,
+                            iconOverrides = tabIconKeys,
+                            iconUriOverrides = tabIconUris,
                             modifier = Modifier.align(Alignment.BottomCenter)
                         )
                     }

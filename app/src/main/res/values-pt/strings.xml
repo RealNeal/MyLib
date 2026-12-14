@@ -110,6 +110,11 @@
     <string name="notes_tab">Notas</string>
     <string name="import_files">Importar</string>
     <string name="tabs">Abas</string>
+    <string name="tab_name_label">Nome da aba</string>
+    <string name="tab_icon_label">Ícone da aba</string>
+    <string name="tab_customization">Personalização</string>
+    <string name="tab_choose_custom_icon">Escolher ícone personalizado</string>
+    <string name="tab_remove_custom_icon">Remover ícone personalizado</string>
     <string name="title_placeholder">Título</string>
     <string name="start_typing">Comece a digitar…</string>
     <string name="symbol">caractere</string>
@@ -146,6 +151,10 @@
     <string name="sort_newest">Mais recente</string>
     <string name="sort_by_title">Por título (A→Z)</string>
     <string name="sort_by_title_desc">Por título (Z→A)</string>
+    <string name="sort_year_desc">Por ano (mais recentes)</string>
+    <string name="sort_year_asc">Por ano (mais antigos)</string>
+    <string name="sort_added_desc">Por data de adição (mais recentes)</string>
+    <string name="sort_added_asc">Por data de adição (mais antigos)</string>
     <string name="sort_by_author">Por autor</string>
     <string name="sort_by_genre">Por gênero</string>
     <string name="sort_by_tag">Por tag</string>
@@ -288,4 +297,28 @@
     <string name="filter_items_hint">Pesquisar…</string>
     <string name="no_items_found">Nenhum item encontrado</string>
     <string name="works_count_label">%1$d obras</string>
+
+    <!-- Export folders, import errors and statistics export -->
+    <string name="export_folder_books">Livros</string>
+    <string name="export_folder_anime">Animes</string>
+    <string name="export_folder_manga">Mangás</string>
+    <string name="export_folder_series">Séries</string>
+    <string name="captcha_dialog_title">Verificação de segurança (captcha)</string>
+    <string name="close">Fechar</string>
+    <string name="import_error_empty_file">%1$s (arquivo vazio)</string>
+    <string name="import_error_invalid_markdown">%1$s (markdown inválido)</string>
+    <string name="import_error_save_failed">%1$s (não foi possível salvar)</string>
+    <string name="import_error_generic">erro</string>
+    <string name="import_error_read_folder">Não foi possível ler a pasta</string>
+    <string name="import_error_open_file">Não foi possível abrir o arquivo: %1$s</string>
+    <string name="import_error_empty_or_not_copied">O arquivo está vazio ou não foi copiado: %1$s</string>
+    <string name="import_error_save_work">Não foi possível salvar a obra: %1$s</string>
+    <string name="import_error_import_failed">Falha na importação</string>
+    <string name="stats_export_title">MyLibrary — estatísticas de atividade</string>
+    <string name="stats_export_format_note">A primeira linha da tabela contém as chaves e as seguintes os valores (separador: | )</string>
+    <string name="stats_export_heatmap_note">Mapa de calor — apenas por dias</string>
+    <string name="stats_export_activity_note">Atividade por períodos</string>
+    <string name="stats_export_days">Dias</string>
+    <string name="stats_export_weeks">Semanas</string>
+    <string name="stats_export_months">Meses</string>
 </resources>

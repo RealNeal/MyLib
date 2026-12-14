@@ -74,6 +74,8 @@ import android.widget.Toast
 import com.rn.library.R
 import com.rn.library.data.ActivityDeltaEvent
 import com.rn.library.data.ActivityStatisticsFormat
+import com.rn.library.data.ExportFolders
+import com.rn.library.data.StatsExportTexts
 import com.rn.library.data.Work
 import com.rn.library.data.WorkRepository
 import com.rn.library.data.WorkStatus
@@ -139,6 +141,12 @@ fun ProfileScreen(
     onMangaTabEnabledChange: (Boolean) -> Unit = {},
     tvSeriesTabEnabled: Boolean = true,
     onTvSeriesTabEnabledChange: (Boolean) -> Unit = {},
+    tabLabels: Map<String, String?> = emptyMap(),
+    onTabLabelChange: (String, String?) -> Unit = { _, _ -> },
+    tabIconKeys: Map<String, String?> = emptyMap(),
+    onTabIconChange: (String, String?) -> Unit = { _, _ -> },
+    tabIconUris: Map<String, String?> = emptyMap(),
+    onTabIconUriChange: (String, String?) -> Unit = { _, _ -> },
     onWorksUpdated: () -> Unit = {},
     onAddWorkRequested: () -> Unit = {},
     /** Увеличивается при повторном нажатии на вкладку «Профиль» в нижней панели — закрыть вложенные экраны. */
@@ -342,7 +350,11 @@ fun ProfileScreen(
                     .clickable {
                         coroutineScope.launch {
                             val worksExportPath = withContext(Dispatchers.IO) {
-                                repository.exportWorksToDownloads()
+                                repository.exportWorksToDownloads(
+                                    folders = ExportFolders.from(context),
+                                    statsTexts = StatsExportTexts.from(context),
+                                    statsLocale = Locale.forLanguageTag(currentLanguage.languageTag),
+                                )
                             }
 
                             if (worksExportPath != null) {
@@ -499,6 +511,12 @@ fun ProfileScreen(
                 onMangaTabEnabledChange = onMangaTabEnabledChange,
                 tvSeriesTabEnabled = tvSeriesTabEnabled,
                 onTvSeriesTabEnabledChange = onTvSeriesTabEnabledChange,
+                tabLabels = tabLabels,
+                onTabLabelChange = onTabLabelChange,
+                tabIconKeys = tabIconKeys,
+                onTabIconChange = onTabIconChange,
+                tabIconUris = tabIconUris,
+                onTabIconUriChange = onTabIconUriChange,
                 isGridView = isGridView,
                 onGridViewChange = onGridViewChange,
                 onOpenGenreTagScreen = onOpenGenreTagScreen,

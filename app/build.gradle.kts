@@ -23,8 +23,8 @@ android {
         applicationId = "com.rn.library"
         minSdk = 24
         targetSdk = 37
-        versionCode = 28
-        versionName = "3.8"
+        versionCode = 29
+        versionName = "3.9"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "KINOPOISK_API_KEY", "\"$kinopoiskApiKey\"")

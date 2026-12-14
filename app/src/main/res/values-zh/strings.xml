@@ -110,6 +110,11 @@
     <string name="notes_tab">笔记</string>
     <string name="import_files">导入</string>
     <string name="tabs">标签页</string>
+    <string name="tab_name_label">标签名称</string>
+    <string name="tab_icon_label">标签图标</string>
+    <string name="tab_customization">自定义</string>
+    <string name="tab_choose_custom_icon">选择自定义图标</string>
+    <string name="tab_remove_custom_icon">移除自定义图标</string>
     <string name="title_placeholder">标题</string>
     <string name="start_typing">开始输入…</string>
     <string name="symbol">字符</string>
@@ -146,6 +151,10 @@
     <string name="sort_newest">最新</string>
     <string name="sort_by_title">按标题 (A→Z)</string>
     <string name="sort_by_title_desc">按标题 (Z→A)</string>
+    <string name="sort_year_desc">按年份（最新）</string>
+    <string name="sort_year_asc">按年份（最早）</string>
+    <string name="sort_added_desc">按添加日期（最新）</string>
+    <string name="sort_added_asc">按添加日期（最早）</string>
     <string name="sort_by_author">按作者</string>
     <string name="sort_by_genre">按流派</string>
     <string name="sort_by_tag">按标签</string>
@@ -288,4 +297,28 @@
     <string name="filter_items_hint">搜索…</string>
     <string name="no_items_found">未找到任何内容</string>
     <string name="works_count_label">%1$d 部作品</string>
+
+    <!-- Export folders, import errors and statistics export -->
+    <string name="export_folder_books">图书</string>
+    <string name="export_folder_anime">动漫</string>
+    <string name="export_folder_manga">漫画</string>
+    <string name="export_folder_series">剧集</string>
+    <string name="captcha_dialog_title">安全验证（验证码）</string>
+    <string name="close">关闭</string>
+    <string name="import_error_empty_file">%1$s（空文件）</string>
+    <string name="import_error_invalid_markdown">%1$s（Markdown 格式错误）</string>
+    <string name="import_error_save_failed">%1$s（无法保存）</string>
+    <string name="import_error_generic">错误</string>
+    <string name="import_error_read_folder">无法读取文件夹</string>
+    <string name="import_error_open_file">无法打开文件：%1$s</string>
+    <string name="import_error_empty_or_not_copied">文件为空或未复制：%1$s</string>
+    <string name="import_error_save_work">无法保存作品：%1$s</string>
+    <string name="import_error_import_failed">导入失败</string>
+    <string name="stats_export_title">MyLibrary — 活跃度统计</string>
+    <string name="stats_export_format_note">表格第一行是键名，下面是数值（分隔符：| ）</string>
+    <string name="stats_export_heatmap_note">热力图 — 仅按天</string>
+    <string name="stats_export_activity_note">按周期统计活跃度</string>
+    <string name="stats_export_days">天</string>
+    <string name="stats_export_weeks">周</string>
+    <string name="stats_export_months">月</string>
 </resources>

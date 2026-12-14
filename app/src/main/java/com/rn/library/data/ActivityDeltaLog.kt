@@ -112,10 +112,14 @@ class ActivityDeltaLog(context: Context) {
         dbHelper.replaceAllActivityEvents(events)
     }
 
-    fun exportToFile(file: File) {
+    fun exportToFile(
+        file: File,
+        texts: StatsExportTexts = StatsExportTexts.english(),
+        locale: java.util.Locale = java.util.Locale.ENGLISH,
+    ) {
         val events = loadEvents()
         file.parentFile?.mkdirs()
-        file.writeText(ActivityStatisticsFormat.buildExportText(events))
+        file.writeText(ActivityStatisticsFormat.buildExportText(events, texts, locale))
     }
 
     fun importFromFile(file: File): Int {

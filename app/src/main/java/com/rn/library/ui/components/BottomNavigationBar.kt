@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.Image
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.*
@@ -26,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.rememberAsyncImagePainter
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -40,14 +42,35 @@ import com.rn.library.util.WindowHeightClass
 import com.rn.library.util.rememberWindowSizeInfo
 
 sealed class NavigationItem(
+    val key: String,
     @StringRes val labelRes: Int,
-    val icon: ImageVector
+    val icon: ImageVector,
+    val defaultIconKey: String
 ) {
-    object Books : NavigationItem(R.string.tab_books, Icons.AutoMirrored.Filled.MenuBook)
-    object Anime : NavigationItem(R.string.tab_anime, Icons.Default.Movie)
-    object Manga : NavigationItem(R.string.tab_manga, Icons.Default.AutoStories)
-    object TVSeries : NavigationItem(R.string.tab_series, Icons.Default.Tv)
-    object Profile : NavigationItem(R.string.profile, Icons.Default.Person)
+    object Books : NavigationItem("books", R.string.tab_books, Icons.AutoMirrored.Filled.MenuBook, "menu_book")
+    object Anime : NavigationItem("anime", R.string.tab_anime, Icons.Default.Movie, "movie")
+    object Manga : NavigationItem("manga", R.string.tab_manga, Icons.Default.AutoStories, "auto_stories")
+    object TVSeries : NavigationItem("series", R.string.tab_series, Icons.Default.Tv, "tv")
+    object Profile : NavigationItem("profile", R.string.profile, Icons.Default.Person, "person")
+}
+
+enum class TabIconOption(val key: String, val icon: ImageVector) {
+    MENU_BOOK("menu_book", Icons.AutoMirrored.Filled.MenuBook),
+    MOVIE("movie", Icons.Default.Movie),
+    AUTO_STORIES("auto_stories", Icons.Default.AutoStories),
+    TV("tv", Icons.Default.Tv),
+    PERSON("person", Icons.Default.Person),
+    HOME("home", Icons.Default.Home),
+    LIBRARY_BOOKS("library_books", Icons.Default.LibraryBooks),
+    VIDEO_LIBRARY("video_library", Icons.Default.VideoLibrary),
+    STAR("star", Icons.Default.Star),
+    FAVORITE("favorite", Icons.Default.Favorite),
+    CATEGORY("category", Icons.Default.Category),
+    BOOKMARK("bookmark", Icons.Default.Bookmark);
+
+    companion object {
+        fun fromKey(key: String?): TabIconOption? = entries.firstOrNull { it.key == key }
+    }
 }
 
 fun saturatedAccent(base: Color, darkTheme: Boolean, selected: Boolean): Color {
@@ -111,12 +134,14 @@ fun BottomNavigationBar(
     animeEnabled: Boolean = true,
     mangaEnabled: Boolean = true,
     tvSeriesEnabled: Boolean = true,
+    labelOverrides: Map<String, String?> = emptyMap(),
+    iconOverrides: Map<String, String?> = emptyMap(),
+    iconUriOverrides: Map<String, String?> = emptyMap(),
     modifier: Modifier = Modifier
 ) {
     val windowInfo = rememberWindowSizeInfo()
     val isCompactHeight = windowInfo.isLandscape || windowInfo.heightClass == WindowHeightClass.COMPACT
-    val barHeight = if (isCompactHeight) 56.dp else 78.dp
-    val bottomPadding = if (isCompactHeight) 4.dp else 2.dp
+    val barHeight = bottomNavInnerHeight(isCompactHeight)
     val panelColor = PanelColor()
     val items = buildList {
         if (booksEnabled) add(NavigationItem.Books)
@@ -131,15 +156,17 @@ fun BottomNavigationBar(
             .fillMaxWidth()
             .background(panelColor)
             .windowInsetsPadding(WindowInsets.navigationBars)
-            .height(barHeight)
-            .padding(bottom = bottomPadding),
+            .height(barHeight),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically
     ) {
         items.forEach { item ->
             NavigationButton(
                 item = item,
-                label = stringResource(item.labelRes),
+                label = labelOverrides[item.key]?.takeIf { it.isNotBlank() }
+                    ?: stringResource(item.labelRes),
+                icon = TabIconOption.fromKey(iconOverrides[item.key])?.icon ?: item.icon,
+                iconUri = iconUriOverrides[item.key],
                 isSelected = item == selectedItem,
                 onClick = { onItemSelected(item) },
                 currentTheme = currentTheme,
@@ -153,6 +180,8 @@ fun BottomNavigationBar(
 private fun NavigationButton(
     item: NavigationItem,
     label: String,
+    icon: ImageVector,
+    iconUri: String?,
     isSelected: Boolean,
     onClick: () -> Unit,
     currentTheme: AppTheme,
@@ -207,12 +236,20 @@ private fun NavigationButton(
                 .background(animatedBackgroundColor),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = item.icon,
-                contentDescription = label,
-                tint = animatedIconColor,
-                modifier = Modifier.size(28.dp)
-            )
+            if (iconUri.isNullOrBlank()) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = animatedIconColor,
+                    modifier = Modifier.size(28.dp)
+                )
+            } else {
+                Image(
+                    painter = rememberAsyncImagePainter(model = iconUri),
+                    contentDescription = label,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
         }
         Spacer(modifier = Modifier.height(4.dp))
         Text(

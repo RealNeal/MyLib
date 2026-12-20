@@ -23,8 +23,8 @@ android {
         applicationId = "com.rn.library"
         minSdk = 24
         targetSdk = 37
-        versionCode = 29
-        versionName = "3.9"
+        versionCode = 30
+        versionName = "4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "KINOPOISK_API_KEY", "\"$kinopoiskApiKey\"")
@@ -51,6 +51,8 @@ android {
 }
 
 dependencies {
+    implementation("org.jsoup:jsoup:1.18.3")
+    implementation("com.atlassian.commonmark:commonmark:0.13.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

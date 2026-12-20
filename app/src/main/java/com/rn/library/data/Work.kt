@@ -10,6 +10,11 @@ enum class WorkType {
     SERIES
 }
 
+enum class ReaderStorage {
+    INTERNAL,
+    EXTERNAL
+}
+
 enum class WorkStatus {
     READ,           // For books and manga
     READING,        // For books and manga
@@ -74,7 +79,11 @@ data class Work(
     val createdAt: Long? = null,          // Date added to the library (epoch millis)
     val updatedAt: Long? = null,          // Last update timestamp (epoch millis)
     val genres: List<String> = emptyList(), // Genres of the work
-    val tags: List<String> = emptyList()    // Tags of the work
+    val tags: List<String> = emptyList(),    // Tags of the work
+    val readerFilePath: String? = null,
+    val readerStorage: ReaderStorage = ReaderStorage.INTERNAL,
+    val readerLocation: String? = null,
+    val readerProgress: Float? = null
 )
 
 fun Work.allLinks(): List<String> {

@@ -4,14 +4,14 @@ import com.rn.library.data.AnimeSeason
 import com.rn.library.data.MangaType
 import com.rn.library.data.WorkType
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
+import org.jsoup.Jsoup
 
 /**
- * Клиент прямого парсинга https://myanimelist.net (без сторонних API и прокси).
+ * Search and details fetched directly from myanimelist.net.
  */
 object JikanClient {
     private const val BASE_URL = "https://myanimelist.net"
@@ -71,6 +71,7 @@ object JikanClient {
                         val isNovel = mediaLower.contains("novel")
 
                         if (filter == ShikimoriFilterType.RANOBE && !isNovel) continue
+                        if (filter == ShikimoriFilterType.MANGA && isNovel) continue
 
                         val targetType = when {
                             catType == "anime" -> WorkType.ANIME
@@ -106,20 +107,33 @@ object JikanClient {
                 }
             }
 
-            if (results.isEmpty() && filter != ShikimoriFilterType.RANOBE) {
+            var receivedResponse = categories != null
+            if (results.isEmpty()) {
                 val htmlEndpoints = when (filter) {
                     ShikimoriFilterType.ANIME -> listOf("anime")
-                    ShikimoriFilterType.MANGA -> listOf("manga")
+                    ShikimoriFilterType.MANGA, ShikimoriFilterType.RANOBE -> listOf("manga")
                     else -> listOf("anime", "manga")
                 }
                 for (ep in htmlEndpoints) {
                     val searchPageUrl = "$BASE_URL/$ep.php?q=$encoded"
                     val html = fetchHtml(searchPageUrl) ?: continue
-                    results.addAll(parseMalSearchHtml(html, ep))
+                    if (Jsoup.parse(html).selectFirst("input[name=q]") != null) receivedResponse = true
+                    results.addAll(parseMalSearchHtml(html, ep).filter {
+                        when (filter) {
+                            ShikimoriFilterType.MANGA -> it.targetType == WorkType.MANGA
+                            ShikimoriFilterType.RANOBE -> it.targetType == WorkType.BOOK
+                            else -> true
+                        }
+                    })
                 }
             }
 
+            if (!receivedResponse && results.isEmpty()) {
+                return@withContext Result.failure(IllegalStateException("Не удалось подключиться к MyAnimeList"))
+            }
             Result.success(results.distinctBy { "${it.endpoint}:${it.id}" })
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -130,9 +144,12 @@ object JikanClient {
             val normalizedEndpoint = if (endpoint.equals("manga", ignoreCase = true)) "manga" else "anime"
             val url = "$BASE_URL/$normalizedEndpoint/$id"
             val html = fetchHtml(url)
-                ?: return@withContext Result.failure(Exception("Не удалось загрузить страницу MyAnimeList"))
-
-            Result.success(parseMalDetailsHtml(normalizedEndpoint, id, html, url))
+            if (html != null && Jsoup.parse(html).selectFirst("[itemprop=name], h1.title-name") != null) {
+                return@withContext Result.success(parseMalDetailsHtml(normalizedEndpoint, id, html, url))
+            }
+            Result.failure(Exception("Не удалось загрузить страницу MyAnimeList"))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -305,7 +322,11 @@ object JikanClient {
             animeSeason = if (targetType == WorkType.ANIME) animeSeason else null,
             year = year,
             episodes = if (targetType == WorkType.ANIME) episodes else null,
-            chapters = if (targetType == WorkType.MANGA) chapters else null,
+            chapters = when (targetType) {
+                WorkType.MANGA -> chapters
+                WorkType.BOOK -> volumes
+                else -> null
+            },
             volumes = if (targetType == WorkType.MANGA) volumes else null,
             bookChapters = if (targetType == WorkType.BOOK) chapters else null,
             coverUrl = coverUrl,
@@ -318,32 +339,31 @@ object JikanClient {
     }
 
     private fun parseMalSearchHtml(html: String, endpoint: String): List<ShikimoriSearchResult> {
-        val list = mutableListOf<ShikimoriSearchResult>()
-        val rowRegex = Regex(
-            """<a[^>]*href="(https?://myanimelist\.net/$endpoint/(\d+)/[^"]*)"[^>]*class="[^"]*hoverinfo_trigger[^"]*fw-b[^"]*"[^>]*>([\s\S]*?)</a>""",
-            RegexOption.IGNORE_CASE
-        )
-        for (m in rowRegex.findAll(html).take(15)) {
-            val url = m.groupValues[1]
-            val id = m.groupValues[2].toLongOrNull() ?: continue
-            val name = ParserUtils.cleanText(stripHtmlTags(m.groupValues[3]))
-            if (name.isBlank()) continue
-            list.add(
-                ShikimoriSearchResult(
-                    id = id,
-                    name = name,
-                    russian = endpoint.uppercase(),
-                    kind = endpoint,
-                    year = null,
-                    coverUrl = null,
-                    targetType = if (endpoint == "anime") WorkType.ANIME else WorkType.MANGA,
-                    endpoint = endpoint,
-                    url = url,
-                    source = MediaSource.MYANIMELIST
-                )
+        val document = Jsoup.parse(html, BASE_URL)
+        return document.select("a.hoverinfo_trigger[href]").mapNotNull { link ->
+            val url = link.absUrl("href")
+            val (type, id) = parseMalUrl(url) ?: return@mapNotNull null
+            if (type != endpoint) return@mapNotNull null
+            val name = ParserUtils.cleanText(link.text())
+            if (name.isBlank()) return@mapNotNull null
+            val row = link.closest("tr")
+            val mediaType = row?.children()?.getOrNull(2)?.text().orEmpty()
+            val novel = mediaType.contains("novel", ignoreCase = true)
+            val cover = row?.selectFirst("img")?.let { image ->
+                image.attr("data-src").ifBlank { image.attr("src") }
+            }
+            ShikimoriSearchResult(
+                id = id, name = name, russian = mediaType.ifBlank { endpoint.uppercase() },
+                kind = mediaType.lowercase().ifBlank { endpoint }, year = null,
+                coverUrl = cleanMalSearchCover(cover),
+                targetType = when {
+                    endpoint == "anime" -> WorkType.ANIME
+                    novel -> WorkType.BOOK
+                    else -> WorkType.MANGA
+                },
+                endpoint = endpoint, url = url, source = MediaSource.MYANIMELIST
             )
-        }
-        return list
+        }.distinctBy { it.id }.take(15)
     }
 
     private fun cleanMalSearchCover(raw: String?): String? {
@@ -373,7 +393,7 @@ object JikanClient {
         return raw.replace(Regex("""<[^>]+>"""), " ")
     }
 
-    private fun fetchJson(urlString: String): JSONObject? {
+    private suspend fun fetchJson(urlString: String): JSONObject? {
         val text = fetchText(urlString, "application/json, text/javascript, */*; q=0.01") ?: return null
         return try {
             JSONObject(text)
@@ -382,36 +402,10 @@ object JikanClient {
         }
     }
 
-    private fun fetchHtml(urlString: String): String? {
+    private suspend fun fetchHtml(urlString: String): String? {
         return fetchText(urlString, "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
     }
 
-    private fun fetchText(urlString: String, acceptHeader: String): String? {
-        var currentUrl = urlString
-        for (i in 0 until 4) {
-            val conn = URL(currentUrl).openConnection() as HttpURLConnection
-            try {
-                conn.instanceFollowRedirects = false
-                conn.setRequestProperty("User-Agent", USER_AGENT)
-                conn.setRequestProperty("Accept", acceptHeader)
-                conn.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
-                conn.setRequestProperty("Referer", "$BASE_URL/")
-                conn.connectTimeout = 8000
-                conn.readTimeout = 10000
-                val code = conn.responseCode
-                if (code in 300..399) {
-                    val loc = conn.getHeaderField("Location") ?: return null
-                    currentUrl = if (loc.startsWith("http")) loc else "$BASE_URL$loc"
-                    continue
-                }
-                if (code !in 200..299) return null
-                return conn.inputStream.bufferedReader().use { it.readText() }
-            } catch (_: Exception) {
-                return null
-            } finally {
-                conn.disconnect()
-            }
-        }
-        return null
-    }
+    private suspend fun fetchText(urlString: String, acceptHeader: String): String? =
+        CatalogHttp.fetch(urlString, USER_AGENT, accept = acceptHeader, referer = "$BASE_URL/")
 }

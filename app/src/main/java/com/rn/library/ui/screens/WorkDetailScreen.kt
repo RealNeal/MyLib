@@ -1,4 +1,4 @@
-﻿package com.rn.library.ui.screens
+package com.rn.library.ui.screens
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -123,6 +124,7 @@ fun WorkDetailScreen(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onSave: (Work) -> Unit,
+    onOpenReader: () -> Unit = {},
     onCoverClick: () -> Unit = {},
     currentTheme: AppTheme = AppTheme.DARK,
     onThemeToggle: (() -> Unit)? = null,
@@ -650,6 +652,7 @@ fun WorkDetailScreen(
                     )
                 }
 
+
                 Spacer(modifier = Modifier.width(4.dp))
 
                 IconButton(onClick = onDelete) {
@@ -810,7 +813,7 @@ fun WorkDetailScreen(
                                 disabledLabelColor = MaterialTheme.colorScheme.primary
                             ),
                             border = AssistChipDefaults.assistChipBorder(
-                                borderColor = MaterialTheme.colorScheme.primary,
+                                borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
                                 borderWidth = 2.dp,
                                 enabled = true
                             )
@@ -956,21 +959,20 @@ fun WorkDetailScreen(
                 LinkOpenHelper.openInExternalViewer(context, uri)
             }
 
-            Row(
+            FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
             ) {
-                if (hasPrimaryLink) {
+                if (hasPrimaryLink || !work.readerFilePath.isNullOrBlank()) {
                     val actionLabel = when (work.type) {
                         WorkType.BOOK, WorkType.MANGA -> stringResource(R.string.link_action_read)
                         WorkType.ANIME, WorkType.SERIES -> stringResource(R.string.link_action_watch)
                     }
                     val fieldHighlight = FieldHighlightColor()
                     Button(
-                        onClick = { openPrimaryLink() },
+                        onClick = { if (work.readerFilePath.isNullOrBlank()) openPrimaryLink() else onOpenReader() },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = AppButtonColor()
                         )

@@ -321,4 +321,162 @@
     <string name="stats_export_days">Дни</string>
     <string name="stats_export_weeks">Недели</string>
     <string name="stats_export_months">Месяцы</string>
+    <string name="reader_file">Файл для читалки</string>
+    <string name="reader_choose_file">Выбрать EPUB, FB2, FB2.ZIP, PDF, HTML, Markdown, TXT или CBZ</string>
+    <string name="reader_remove_file">Убрать выбранный файл</string>
+    <string name="reader_storage_internal">Внутреннее хранилище</string>
+    <string name="reader_storage_external">Внешнее хранилище</string>
+    <string name="reader_format_unsupported">Выберите файл EPUB, FB2, FB2.ZIP, PDF, HTML, Markdown, TXT или CBZ.</string>
+    <string name="reader_settings">Настройки</string>
+    <string name="reader_font_size">Размер</string>
+    <string name="reader_line_spacing">Строки</string>
+    <string name="reader_fit_width">По ширине</string>
+    <string name="reader_fit_page">По размеру страницы</string>
+    <string name="reader_direction_ltr">Направление: слева направо</string>
+    <string name="reader_direction_rtl">Направление: справа налево</string>
+    <string name="reader_theme_light">Тема читалки: светлая</string>
+    <string name="reader_theme_dark">Тема читалки: тёмная</string>
+    <string name="reader_page_previous">Назад</string>
+    <string name="reader_page_next">Вперёд</string>
+    <string name="reader_no_content">В файле нет читаемого содержимого.</string>
+    <string name="reader_load_failed">Не удалось открыть файл читалки.</string>
+    <string name="reader_no_file">Файл читалки не прикреплён.</string>
+    <string name="reader_toc">Оглавление</string>
+    <string name="reader_sepia">Сепия</string>
+    <string name="reader_paged">Постраничное чтение</string>
+    <string name="reader_scroll">Вертикальная прокрутка</string>
+    <string name="reader_add_note">Добавить заметку</string>
+    <string name="reader_font_error">Не удалось открыть шрифт</string>
+    <string name="reader_book_tab">Содержание</string>
+    <string name="reader_page_progress">%1$d / %2$d</string>
+    <string name="reader_notes">Заметки и закладки</string>
+    <string name="reader_go_to">Перейти</string>
+    <string name="reader_edit_note">Изменить заметку</string>
+    <string name="reader_delete_note">Удалить заметку</string>
+    <string name="reader_illustrations">Иллюстрации</string>
+    <string name="reader_show_illustration">Показать иллюстрацию</string>
+    <string name="reader_page_number">Страница %1$d</string>
+    <string name="reader_font">Шрифт</string>
+    <string name="reader_import_font">Добавить шрифт</string>
+    <string name="reader_footnote">Сноска</string>
+    <string name="reader_themes">Темы</string>
+    <string name="reader_theme_dim">Приглушённая</string>
+    <string name="reader_margins">Поля</string>
+    <string name="reader_brightness">Яркость</string>
+    <string name="reader_auto">Авто</string>
+    <string name="reader_brightness_auto">Системная яркость</string>
+    <string name="reader_orientation">Ориентация</string>
+    <string name="reader_auto_rotate">Автоповорот</string>
+    <string name="reader_portrait">Вертикально</string>
+    <string name="reader_landscape">Горизонтально</string>
+    <string name="reader_page_transition">Смена страниц</string>
+    <string name="reader_transition_reveal">Снятие</string>
+    <string name="reader_transition_overlay">Наложение</string>
+    <string name="reader_transition_slide">Сдвиг</string>
+    <string name="reader_transition_none">Без анимации</string>
+    <string name="reader_transition_flip">Листание</string>
+    <string name="reader_hyphenation">Перенос слов</string>
+    <string name="reader_volume_keys">Листание кнопками</string>
+    <string name="reader_off">Выключено</string>
+    <string name="reader_keys_normal">Стандартное</string>
+    <string name="reader_keys_inverted">Инверсия</string>
+    <string name="reader_section_empty">В этом разделе пока ничего нет</string>
+    <string name="reader_close_menu">Закрыть меню</string>
+    <string name="reader_less_settings">Меньше настроек</string>
+    <string name="reader_more_settings">Больше настроек</string>
+    <string name="reader_left_hand">Листать левой рукой</string>
+    <string name="reader_search">Поиск по книге</string>
+    <string name="reader_search_hint">Слово, текст или номер страницы</string>
+    <string name="reader_search_clear">Очистить поиск</string>
+    <string name="reader_search_go_page">Перейти на страницу %1$d</string>
+    <string name="reader_search_page_range">Введите страницу от 1 до %1$d</string>
+    <string name="reader_search_help">Введите слово или фразу для поиска по всей книге либо номер страницы для перехода.</string>
+    <string name="reader_search_error">Не удалось выполнить поиск. Попробуйте изменить запрос.</string>
+    <string name="reader_search_no_text">В этом файле нет текстового слоя для поиска. Для перехода введите номер страницы.</string>
+    <string name="reader_search_empty">Совпадений не найдено</string>
+    <string name="reader_search_results">Найдено: %1$d</string>
+    <string name="reader_search_more">Показать ещё</string>
+    <string name="reader_expand">Развернуть</string>
+    <string name="reader_collapse">Свернуть</string>
+
+
+
+
+
+
+
+
+    <string name="reader_profiles">Темы</string>
+    <string name="reader_day">День</string>
+    <string name="reader_night">Ночь</string>
+    <string name="reader_format">Абзацы</string>
+    <string name="reader_navigation">Управление</string>
+    <string name="reader_dimming" formatted="false">Затемнение, %</string>
+    <string name="reader_paper">Фон</string>
+    <string name="reader_ink">Текст</string>
+    <string name="reader_sample">Так будет выглядеть текст книги.</string>
+    <string name="reader_color_hint">Введите по 6 цифр HEX. Подберите контрастные цвета.</string>
+    <string name="reader_indent" formatted="false">Красная строка, % от размера шрифта</string>
+    <string name="reader_gap" formatted="false">Интервал между абзацами, % от размера шрифта</string>
+    <string name="reader_justify">Выравнивание по ширине</string>
+    <string name="reader_chapter_break">Начинать главы с новой страницы</string>
+    <string name="reader_edge" formatted="false">Ширина каждой зоны листания, %</string>
+    <string name="reader_duration">Длительность анимации, мс</string>
+    <string name="reader_counter">Прогресс внизу страницы</string>
+    <string name="reader_spoilers">Скрывать непрочитанные иллюстрации</string>
+    <string name="reader_highlight">Выделить</string>
+    <string name="reader_underline">Подчеркнуть</string>
+    <string name="reader_quote">Цитата</string>
+    <string name="reader_bookmark">Закладка</string>
+    <string name="reader_caption">Подпись закладки</string>
+    <string name="reader_comment">Комментарий</string>
+    <string name="reader_gold">Жёлтый</string>
+    <string name="reader_green">Зелёный</string>
+    <string name="reader_blue">Голубой</string>
+    <string name="reader_pink">Розовый</string>
+    <string name="reader_violet">Фиолетовый</string>
+    <string name="reader_return">К стр. %1$d</string>
+    <string name="reader_weight">Толщина шрифта</string>
+    <string name="reader_bold">Полужирный шрифт</string>
+    <string name="reader_heading_font">Заголовки · %1$s</string>
+    <string name="reader_same_font">Как в основном тексте</string>
+    <string name="reader_letters" formatted="false">Межбуквенный интервал, %</string>
+    <string name="reader_spread">Две страницы</string>
+    <string name="reader_spread_hint">В постраничном режиме на планшете или в альбомной ориентации при достаточной ширине экрана.</string>
+
+
+
+
+
+
+
+    <string name="reader_mark">Выделение и заметка</string>
+
+
+
+
+
+
+    <string name="reader_spread_number">%1$d–%2$d / %3$d</string>
+    <string name="reader_share">Поделиться</string>
+    <string name="reader_transition_fade">Затухание</string>
+    <string name="reader_custom_theme">Пользовательская тема</string>
+    <string name="reader_paper_dim">Затемнение фона</string>
+    <string name="reader_ink_dim">Затемнение текста</string>
+    <string name="reader_menu_colors">Меню читалки</string>
+    <string name="reader_menu_background">Фон меню</string>
+    <string name="reader_menu_ink">Текст меню</string>
+    <string name="reader_settings_accent">Кнопки настроек</string>
+    <string name="reader_settings_column">Столбцы настроек</string>
+    <string name="reader_collapse_menu">Свернуть меню</string>
+    <string name="reader_expand_menu">Развернуть меню</string>
+    <string name="reader_low_contrast">Повысьте контраст текста и фона.</string>
+    <string name="classic_navigation">Прежний вид нижней панели</string>
+    <string name="reader_choose_files">Выбрать один или несколько файлов</string>
+    <string name="reader_merged_count">Глав в одной читалке: %1$d · Пропущено повторов: %2$d</string>
+    <string name="reader_manga_group">Выберите ZIP, CBZ, PDF или изображения. Несколько файлов откроются вместе в порядке номеров глав.</string>
+    <string name="reader_book_group">Выберите несколько текстовых книг (EPUB, FB2, FB2.ZIP, TXT, HTML, Markdown) или несколько PDF и CBZ для чтения в одной читалке.</string>
+    <string name="reader_choose_folder">Выбрать папку с главами</string>
+    <string name="reader_combine">Объединить в одно произведение</string>
+    <string name="export_select_folder">Не удалось сохранить в «Загрузки». Выберите папку для резервной копии.</string>
 </resources>

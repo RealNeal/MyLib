@@ -68,8 +68,7 @@ object ParserDomainManager {
         ),
         SOURCE_SHIKIMORI to listOf(
             "https://shikimori.io",
-            "https://shikimori.one",
-            "https://shikimori.me"
+            "https://shikimori.one"
         ),
         SOURCE_REMANGA to listOf(
             "https://remanga.org",
@@ -101,7 +100,12 @@ object ParserDomainManager {
 
     fun getDomain(key: String): String {
         activeDomains[key]?.let { return it }
-        val stored = getPrefs()?.getString(key, null)
+        val stored = getPrefs()?.getString(key, null)?.let {
+            // Migrate the obsolete domain cached by earlier app versions.
+            if (key == SOURCE_SHIKIMORI && it in setOf("https://shikimori.one", "https://shikimori.me")) {
+                "https://shikimori.io"
+            } else it
+        }
         val defaultList = DEFAULT_MIRRORS[key] ?: return ""
         val working = if (stored != null && defaultList.contains(stored)) stored else defaultList.first()
         activeDomains[key] = working

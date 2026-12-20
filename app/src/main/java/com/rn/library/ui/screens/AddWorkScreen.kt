@@ -1,4 +1,4 @@
-﻿package com.rn.library.ui.screens
+package com.rn.library.ui.screens
 
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -44,6 +44,10 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -76,9 +80,9 @@ import com.rn.library.R
 import com.rn.library.data.*
 import com.rn.library.parser.GenreTagTranslator
 import com.rn.library.parser.MediaSource
+import com.rn.library.parser.SourceCategory
 import com.rn.library.parser.NetworkParserManager
 import com.rn.library.parser.ParserUtils
-import com.rn.library.parser.ShikimoriFilterType
 import com.rn.library.ui.Language
 import com.rn.library.ui.components.ChipsFlowRow
 import com.rn.library.ui.components.NetworkSearchDialog
@@ -298,8 +302,75 @@ fun AddWorkScreen(
     var mangaTypeDropdownExpanded by remember { mutableStateOf(false) }
     var seriesTypeDropdownExpanded by remember { mutableStateOf(false) }
     var showNetworkSearchDialog by remember { mutableStateOf(false) }
+    var readerFilePath by remember(work?.readerFilePath) { mutableStateOf(work?.readerFilePath) }
+    var readerStorage by remember(work?.readerStorage) {
+        mutableStateOf(work?.readerStorage ?: ReaderStorage.INTERNAL)
+    }
+    var readerFileName by remember(work?.readerFilePath) {
+        mutableStateOf(work?.readerFilePath?.substringAfterLast('/')?.substringAfterLast('\\'))
+    }
+    var readerFileError by remember { mutableStateOf(false) }
+    var importingFile by remember { mutableStateOf(false) }
+    var importStatus by remember { mutableStateOf("") }
+    var importFailure by remember { mutableStateOf<String?>(null) }
+    var importJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val readerScope = rememberCoroutineScope()
+    // Only delete copies created by this form. Never delete the attachment of the saved work.
+    var draftFile by remember { mutableStateOf<File?>(null) }
+    fun replaceDraft(path: String?) {
+        val old = draftFile
+        draftFile = path?.let { File(it) }
+        if (old != null && old != draftFile) old.delete()
+        readerFilePath = path
+    }
+
+    fun importChapters(uris: List<Uri> = emptyList(), tree: Uri? = null) {
+        if (importingFile) return
+        importingFile = true
+        importFailure = null
+        readerFileError = false
+        importStatus = "Подготовка импорта…"
+        val storage = readerStorage
+        importJob = readerScope.launch {
+            var importedPath: String? = null
+            var attached = false
+            try {
+                val running = coroutineContext[kotlinx.coroutines.Job]
+                var lastReport = 0L
+                val result = com.rn.library.data.importReaderChapters(context, uris, tree, storage) { status ->
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (now - lastReport >= 100) {
+                        lastReport = now
+                        readerScope.launch { if (running == importJob && importingFile) importStatus = status }
+                    }
+                }
+                importedPath = result.file.path
+                replaceDraft(result.file.path)
+                if (titleState.text.isBlank() && result.title.isNotBlank()) title = result.title
+                readerFileName = result.file.displayName
+                readerFileError = false
+                attached = true
+                importStatus = context.getString(R.string.reader_merged_count, result.chapters, result.duplicates)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                importStatus = "Импорт отменён"
+                throw cancelled
+            } catch (error: Exception) {
+                importStatus = ""
+                importFailure = error.message ?: context.getString(R.string.reader_format_unsupported)
+            } finally {
+                if (!attached) importedPath?.let { File(it).delete() }
+                importingFile = false
+            }
+        }
+    }
+    val mangaFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) importChapters(tree = uri)
+    }
 
     fun closeNow() {
+        importJob?.cancel()
+        draftFile?.delete()
+        draftFile = null
         typeDropdownExpanded = false
         statusDropdownExpanded = false
         seasonDropdownExpanded = false
@@ -327,6 +398,66 @@ fun AddWorkScreen(
                 selectedCoverIndex = existingIndex
             } else if (coverPaths.size < 10) {
                 coverPaths = coverPaths + persisted
+            }
+        }
+    }
+
+    val readerFilePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { selection ->
+        if (selection.isEmpty()) return@rememberLauncherForActivityResult
+        val uris = selection.distinct()
+        if (uris.size > 1) {
+            importChapters(uris)
+            return@rememberLauncherForActivityResult
+        }
+        val uri = uris.single()
+        val selectedStorage = readerStorage
+        importingFile = true
+        importFailure = null
+        importStatus = ""
+        readerFileError = false
+        importJob = readerScope.launch {
+            var pending: File? = null
+            try {
+                val name = withContext(Dispatchers.IO) { repository.getFileDisplayName(context, uri).orEmpty() }
+                if (!name.endsWith(".fb2.zip", true) && name.substringAfterLast('.').lowercase() in
+                    setOf("zip", "jpg", "jpeg", "png", "gif", "webp")) {
+                    importingFile = false
+                    importChapters(uris)
+                    return@launch
+                }
+                val (imported, metadata) = withContext(Dispatchers.IO) {
+                    val result = repository.importReaderFileFromUri(context, uri, selectedStorage) { ensureActive() }
+                    pending = result?.let { File(it.path) }
+                    val info = result?.let { runCatching { publicationInfo(File(it.path)) }.getOrNull() }
+                    result to (info ?: PublicationInfo())
+                }
+                if (imported == null) {
+                    readerFileError = true
+                } else {
+                    replaceDraft(imported.path)
+                    pending = null
+                    readerFileName = imported.displayName
+                    if (titleState.text.isBlank()) title = metadata.title.ifBlank { imported.displayName.substringBeforeLast('.') }
+                    if (alternativeTitles.isBlank()) alternativeTitles = metadata.alternative
+                    if (author.isBlank()) author = metadata.author
+                    if (description.isBlank()) description = metadata.description
+                    if (year.isBlank() && metadata.year.matches(Regex("[0-9]{4}"))) year = metadata.year
+                    if (genres.isEmpty()) genres = metadata.genres
+                    if (tags.isEmpty()) tags = metadata.tags
+                    if (linksText.isBlank()) linksText = metadata.links.joinToString("\n")
+                    if (coverPaths.isEmpty()) metadata.cover?.let { coverPaths = listOf(it); selectedCoverIndex = 0 }
+                    readerFileError = false
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                importStatus = "Импорт отменён"
+                throw cancelled
+            } catch (error: Exception) {
+                importFailure = error.message ?: context.getString(R.string.reader_format_unsupported)
+            } finally {
+                pending?.delete()
+                if (importJob == coroutineContext[kotlinx.coroutines.Job]) importingFile = false
             }
         }
     }
@@ -1191,6 +1322,100 @@ fun AddWorkScreen(
                 colors = fieldColors
             )
 
+            // Один локальный файл для читалки произведения.
+            AnimatedVisibility(
+                visible = type == WorkType.BOOK || type == WorkType.MANGA,
+                enter = expandVertically(animationSpec = tween(250, easing = FastOutSlowInEasing)) +
+                        fadeIn(animationSpec = tween(250, easing = FastOutSlowInEasing)),
+                exit = shrinkVertically(animationSpec = tween(200, easing = FastOutSlowInEasing)) +
+                        fadeOut(animationSpec = tween(200, easing = FastOutSlowInEasing))
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.reader_file),
+                        color = text,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for ((storage, label) in listOf(
+                            ReaderStorage.INTERNAL to R.string.reader_storage_internal,
+                            ReaderStorage.EXTERNAL to R.string.reader_storage_external
+                        )) {
+                            val selected = readerStorage == storage
+                            OutlinedButton(
+                                onClick = {
+                                    if (!selected) {
+                                        readerStorage = storage
+                                        importStatus = ""
+                                        importFailure = null
+                                        replaceDraft(null)
+                                        readerFileName = null
+                                        readerFileError = false
+                                    }
+                                },
+                                enabled = !importingFile,
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (selected) accentColor.copy(alpha = 0.18f) else Color.Transparent,
+                                    contentColor = text
+                                ),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    if (selected) 2.dp else 1.dp, if (selected) accentColor else text.copy(alpha = 0.35f)
+                                )
+                            ) {
+                                Text(stringResource(label), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                            }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton(
+                            onClick = {
+                                readerFilePickerLauncher.launch(arrayOf("*/*"))
+                            },
+                            enabled = !importingFile,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = text)
+                        ) {
+                            if (importingFile) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                            else Text(readerFileName ?: stringResource(R.string.reader_choose_files),
+                                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        }
+                        if (readerFilePath != null) {
+                            IconButton(enabled = !importingFile, onClick = {
+                                replaceDraft(null)
+                                importStatus = ""
+                                importFailure = null
+                                readerFileName = null
+                                readerFileError = false
+                            }) {
+                                Icon(Icons.Default.Close, stringResource(R.string.reader_remove_file), tint = text)
+                            }
+                        }
+                    }
+                    if (readerFileError) {
+                        Text(
+                            text = stringResource(R.string.reader_format_unsupported),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    Text(stringResource(if (type == WorkType.MANGA) R.string.reader_manga_group else R.string.reader_book_group),
+                        style = MaterialTheme.typography.bodySmall, color = text)
+                    if (type == WorkType.MANGA) {
+                        OutlinedButton(onClick = { mangaFolderPicker.launch(null) }, enabled = !importingFile) {
+                            Text(stringResource(R.string.reader_choose_folder))
+                        }
+                    }
+                    if (importStatus.isNotEmpty()) Text(importStatus, style = MaterialTheme.typography.bodySmall, color = text)
+                    if (importingFile && importJob?.isActive == true) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        TextButton(onClick = { importJob?.cancel() }) { Text("Отменить импорт") }
+                    }
+                    importFailure?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            }
+
             Button(
                 onClick = {
                     val id = stableWorkId
@@ -1242,17 +1467,22 @@ fun AddWorkScreen(
                         updatedAt = System.currentTimeMillis(),
                         genres = GenreTagTranslator.translateAndNormalizeChips(genres, currentAppLanguage),
                         tags = GenreTagTranslator.translateAndNormalizeChips(tags, currentAppLanguage),
+                        readerFilePath = readerFilePath,
+                        readerStorage = readerStorage,
+                        readerLocation = work?.readerLocation?.takeIf { readerFilePath == work.readerFilePath },
+                        readerProgress = work?.readerProgress?.takeIf { readerFilePath == work.readerFilePath },
                         // Сохраняем существующие поля
                         abandonedProgress = work?.abandonedProgress,
                         readingPeriods = work?.readingPeriods ?: emptyList(),
                         unitProgress = if (useUnitProgress) unitProgressList else emptyList()
                     )
+                    draftFile = null
                     onSave(workToSave)
                 },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 16.dp),
-                enabled = title.isNotBlank(),
+                enabled = title.isNotBlank() && !importingFile,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = AppButtonColor()
                 )
@@ -1276,7 +1506,12 @@ fun AddWorkScreen(
         NetworkSearchDialog(
             initialQuery = title,
             initialSource = initialSrc,
-            initialFilter = ShikimoriFilterType.ALL,
+            initialCategory = when (type) {
+                WorkType.BOOK -> SourceCategory.RANOBE
+                WorkType.MANGA -> SourceCategory.MANGA
+                WorkType.ANIME -> SourceCategory.ANIME
+                WorkType.SERIES -> SourceCategory.FILMS
+            },
             workId = stableWorkId,
             repository = repository,
             onDismiss = {

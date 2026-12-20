@@ -5,6 +5,7 @@ import com.rn.library.data.WorkRepository
 import com.rn.library.parser.MediaSource
 import com.rn.library.parser.ParsedWorkMetadata
 import com.rn.library.parser.ShikimoriFilterType
+import com.rn.library.parser.SourceCategory
 
 @Composable
 fun ShikimoriSearchDialog(
@@ -18,7 +19,11 @@ fun ShikimoriSearchDialog(
     NetworkSearchDialog(
         initialQuery = initialQuery,
         initialSource = MediaSource.SHIKIMORI,
-        initialFilter = initialFilter,
+        initialCategory = when (initialFilter) {
+            ShikimoriFilterType.RANOBE -> SourceCategory.RANOBE
+            ShikimoriFilterType.MANGA -> SourceCategory.MANGA
+            else -> SourceCategory.ANIME
+        },
         workId = workId,
         repository = repository,
         onDismiss = onDismiss,

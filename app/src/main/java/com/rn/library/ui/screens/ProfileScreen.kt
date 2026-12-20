@@ -78,6 +78,8 @@ import com.rn.library.data.ExportFolders
 import com.rn.library.data.StatsExportTexts
 import com.rn.library.data.Work
 import com.rn.library.data.WorkRepository
+import com.rn.library.data.ReaderStorage
+import com.rn.library.data.importReaderChapters
 import com.rn.library.data.WorkStatus
 import com.rn.library.data.WorkType
 import com.rn.library.data.readProgressUnits
@@ -147,7 +149,7 @@ fun ProfileScreen(
     onTabIconChange: (String, String?) -> Unit = { _, _ -> },
     tabIconUris: Map<String, String?> = emptyMap(),
     onTabIconUriChange: (String, String?) -> Unit = { _, _ -> },
-    onWorksUpdated: () -> Unit = {},
+    onWorksUpdated: (List<Work>) -> Unit = {},
     onAddWorkRequested: () -> Unit = {},
     /** Увеличивается при повторном нажатии на вкладку «Профиль» в нижней панели — закрыть вложенные экраны. */
     profileReselectSignal: Int = 0,
@@ -156,6 +158,7 @@ fun ProfileScreen(
     isGridView: Boolean = false,
     onGridViewChange: (Boolean) -> Unit = {},
     works: List<Work> = emptyList(),
+    onOpenCustomization: () -> Unit,
     onOpenGenreTagScreen: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -167,6 +170,7 @@ fun ProfileScreen(
     val context = LocalContext.current
     val importNothingImported = stringResource(R.string.import_nothing_imported)
     val exportErrorText = stringResource(R.string.export_error)
+    val chooseDestination = stringResource(R.string.export_select_folder)
     val repository = remember { WorkRepository(context) }
     var localWorks by remember { mutableStateOf(works) }
     var activityStatsEpoch by remember { mutableIntStateOf(0) }
@@ -194,6 +198,64 @@ fun ProfileScreen(
         showGuide = false
         showImportDialog = false
     }
+    var collectionJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var collectionProgress by remember { mutableStateOf("") }
+    val collectionPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isEmpty() || collectionJob != null) return@rememberLauncherForActivityResult
+        collectionProgress = context.getString(R.string.reader_combine)
+        collectionJob = coroutineScope.launch {
+            var pending: java.io.File? = null
+            var saved = false
+            try {
+                var lastUpdate = 0L
+                val result = importReaderChapters(context, uris, null, ReaderStorage.INTERNAL) { status ->
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (now - lastUpdate >= 100) {
+                        lastUpdate = now
+                        coroutineScope.launch { collectionProgress = status }
+                    }
+                }
+                val file = java.io.File(result.file.path)
+                pending = file
+                val work = Work(
+                    id = java.util.UUID.randomUUID().toString(),
+                    title = result.title.ifBlank { result.file.displayName },
+                    type = if (file.extension == "cbz") WorkType.MANGA else WorkType.BOOK,
+                    status = WorkStatus.IN_PLANS,
+                    readerFilePath = result.file.path, readerStorage = result.file.storage
+                )
+                localWorks = withContext(Dispatchers.IO) {
+                    saved = repository.saveWork(work, recordActivity = false)
+                    check(saved) { context.getString(R.string.import_error_save_work, work.title) }
+                    repository.getAllWorks()
+                }
+                onWorksUpdatedState.value(localWorks)
+                Toast.makeText(context, context.getString(R.string.reader_merged_count, result.chapters, result.duplicates),
+                    Toast.LENGTH_LONG).show()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Toast.makeText(context, error.message ?: importNothingImported, Toast.LENGTH_LONG).show()
+            } finally {
+                if (!saved) pending?.delete()
+                collectionJob = null
+            }
+        }
+    }
+    collectionJob?.let { job ->
+        AlertDialog(
+            onDismissRequest = { job.cancel() },
+            title = { Text(stringResource(R.string.reader_combine)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text(collectionProgress, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                }
+            },
+            confirmButton = { TextButton(onClick = { job.cancel() }) { Text(stringResource(R.string.cancel)) } }
+        )
+    }
+
     val importBooksLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris: List<Uri> ->
@@ -219,8 +281,8 @@ fun ProfileScreen(
                 }
                 Triple(successCount, uris.size, failed)
             }
-            localWorks = repository.getAllWorks()
-            onWorksUpdatedState.value()
+            localWorks = withContext(Dispatchers.IO) { repository.getAllWorks() }
+            onWorksUpdatedState.value(localWorks)
             val msg = if (ok == 0 && failedNames.isNotEmpty()) {
                 val preview = failedNames.take(2).joinToString(", ")
                 val tail = if (failedNames.size > 2) " +${failedNames.size - 2}" else ""
@@ -238,6 +300,26 @@ fun ProfileScreen(
                 }
             }
             Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+        }
+    }
+    var exporting by remember { mutableStateOf(false) }
+    val exportFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree == null) return@rememberLauncherForActivityResult
+        exporting = true
+        coroutineScope.launch {
+            try {
+                val path = withContext(Dispatchers.IO) {
+                    repository.exportWorksToTree(tree, ExportFolders.from(context), StatsExportTexts.from(context),
+                        Locale.forLanguageTag(currentLanguage.languageTag))
+                }
+                Toast.makeText(context, path, Toast.LENGTH_LONG).show()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Toast.makeText(context, error.message ?: exportErrorText, Toast.LENGTH_LONG).show()
+            } finally {
+                exporting = false
+            }
         }
     }
     val importExportedLauncher = rememberLauncherForActivityResult(
@@ -262,10 +344,10 @@ fun ProfileScreen(
                     treeUri = treeUri,
                 )
             }
-            val updated = repository.getAllWorks()
+            val updated = withContext(Dispatchers.IO) { repository.getAllWorks() }
             localWorks = updated
             activityStatsEpoch++
-            onWorksUpdatedState.value()
+            onWorksUpdatedState.value(localWorks)
             val msg = if (ok == 0 && failedNames.isNotEmpty()) {
                 val preview = failedNames.take(2).joinToString(", ")
                 val tail = if (failedNames.size > 2) " +${failedNames.size - 2}" else ""
@@ -343,40 +425,31 @@ fun ProfileScreen(
                 )
             }
 
-            // Export
+            // Keep the existing Downloads path where permitted. SAF needs no broad storage grant.
             Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        coroutineScope.launch {
-                            val worksExportPath = withContext(Dispatchers.IO) {
-                                repository.exportWorksToDownloads(
-                                    folders = ExportFolders.from(context),
-                                    statsTexts = StatsExportTexts.from(context),
-                                    statsLocale = Locale.forLanguageTag(currentLanguage.languageTag),
-                                )
+                modifier = Modifier.fillMaxWidth().clickable(enabled = !exporting) {
+                    exporting = true
+                    coroutineScope.launch {
+                        try {
+                            val path = withContext(Dispatchers.IO) {
+                                repository.exportWorksToDownloads(ExportFolders.from(context), StatsExportTexts.from(context),
+                                    Locale.forLanguageTag(currentLanguage.languageTag))
                             }
-
-                            if (worksExportPath != null) {
-                                Toast.makeText(
-                                    context,
-                                    worksExportPath,
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            } else {
-                                Toast.makeText(
-                                    context,
-                                    exportErrorText,
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
+                            if (path == null) {
+                                Toast.makeText(context, chooseDestination, Toast.LENGTH_LONG).show()
+                                exportFolderPicker.launch(null)
+                            } else Toast.makeText(context, path, Toast.LENGTH_LONG).show()
+                        } finally {
+                            exporting = false
                         }
-                    },
+                    }
+                },
                 shape = RoundedCornerShape(12.dp),
                 colors = CardDefaults.cardColors(
                     containerColor = profileSectionCardColor
                 )
             ) {
+                if (exporting) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
                 Text(
                     text = stringResource(R.string.export_files),
                     color = profileSectionTextColor,
@@ -409,6 +482,12 @@ fun ProfileScreen(
                 AlertDialog(
                     onDismissRequest = { showImportDialog = false },
                     title = { Text(stringResource(R.string.import_dialog_title), color = titleColorBetween) },
+                    text = {
+                        TextButton(onClick = {
+                            showImportDialog = false
+                            collectionPicker.launch(arrayOf("*/*"))
+                        }) { Text(stringResource(R.string.reader_combine)) }
+                    },
                     confirmButton = {
                         TextButton(
                             onClick = {
@@ -519,6 +598,7 @@ fun ProfileScreen(
                 onTabIconUriChange = onTabIconUriChange,
                 isGridView = isGridView,
                 onGridViewChange = onGridViewChange,
+                onOpenCustomization = onOpenCustomization,
                 onOpenGenreTagScreen = onOpenGenreTagScreen,
                 modifier = Modifier.fillMaxSize()
             )

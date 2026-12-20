@@ -681,7 +681,7 @@ private enum class ColorTarget {
  * Строка настройки одного цвета с надписью слева и спектральной кнопкой справа (Скриншот 2).
  */
 @Composable
-private fun ColorSettingItemRow(
+internal fun ColorSettingItemRow(
     label: String,
     currentColorArgb: Int,
     isEnabled: Boolean,
@@ -701,6 +701,7 @@ private fun ColorSettingItemRow(
     ) {
         Text(
             text = label,
+            modifier = Modifier.weight(1f),
             color = if (isEnabled) textColor else textColor.copy(alpha = 0.4f),
             fontSize = 16.sp,
             fontWeight = FontWeight.Medium

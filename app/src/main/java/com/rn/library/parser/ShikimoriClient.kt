@@ -3,18 +3,18 @@ package com.rn.library.parser
 import com.rn.library.data.AnimeSeason
 import com.rn.library.data.MangaType
 import com.rn.library.data.WorkType
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 
 object ShikimoriClient {
     fun getBaseUrl(): String = ParserDomainManager.getDomain(ParserDomainManager.SOURCE_SHIKIMORI)
-    private const val USER_AGENT = "MyLibraryApp/2.7 (Android; github.com/RealNeal/MyLib)"
+    private const val USER_AGENT = "MyLibraryApp/4.0 (Android; github.com/RealNeal/MyLib)"
+    private fun JSONObject.stringOrEmpty(key: String): String =
+        if (isNull(key)) "" else optString(key)
 
     fun isShikimoriUrl(input: String): Boolean {
         val trimmed = input.trim().lowercase()
@@ -30,91 +30,129 @@ object ShikimoriClient {
         return Pair(endpoint, id)
     }
 
+    // /api/doc/2.0.html recommends GraphQL. REST v2 has no catalogue routes.
+    private val requestGate = Mutex()
+    private var nextRequest = 0L
+    private suspend fun request(path: String, body: String? = null): String? {
+        requestGate.withLock {
+            // 90 requests/minute, also below the 5 requests/second burst limit.
+            delay((nextRequest - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+            nextRequest = android.os.SystemClock.elapsedRealtime() + 670L
+        }
+        return withTimeoutOrNull(4000L) {
+            CatalogHttp.fetch(getBaseUrl() + path, USER_AGENT, jsonBody = body)
+        }
+    }
+
+    private suspend fun graph(query: String, variables: JSONObject = JSONObject()): JSONObject? {
+        val body = JSONObject().put("query", query).put("variables", variables).toString()
+        val response = request("/api/graphql", body) ?: return null
+        return runCatching { JSONObject(response).optJSONObject("data") }.getOrNull()
+    }
+
+    private fun searchField(endpoint: String): String {
+        val field = if (endpoint == "ranobe") "ranobe: mangas" else endpoint
+        val kind = when (endpoint) {
+            "ranobe" -> ", kind: \"light_novel,novel\""
+            "mangas" -> ", kind: \"!light_novel,!novel\""
+            else -> ""
+        }
+        val count = if (endpoint == "animes") "episodes" else "chapters volumes"
+        return "$field(search: \$q, limit: 25$kind) { id name russian kind url $count " +
+            "airedOn { year } poster { mainUrl originalUrl } }"
+    }
+
     suspend fun search(
         query: String,
         filter: ShikimoriFilterType = ShikimoriFilterType.ALL
     ): Result<List<ShikimoriSearchResult>> = withContext(Dispatchers.IO) {
         try {
-            val encodedQuery = URLEncoder.encode(query.trim(), "UTF-8")
-            val results = mutableListOf<ShikimoriSearchResult>()
-
-            when (filter) {
-                ShikimoriFilterType.ALL -> {
-                    val animeDeferred = async { fetchSearchList("/api/animes?search=$encodedQuery&limit=15", "animes") }
-                    val mangaDeferred = async { fetchSearchList("/api/mangas?search=$encodedQuery&limit=15", "mangas") }
-                    results.addAll(animeDeferred.await())
-                    results.addAll(mangaDeferred.await())
-                }
-                ShikimoriFilterType.ANIME -> {
-                    results.addAll(fetchSearchList("/api/animes?search=$encodedQuery&limit=25", "animes"))
-                }
-                ShikimoriFilterType.MANGA -> {
-                    results.addAll(fetchSearchList("/api/mangas?search=$encodedQuery&limit=25", "mangas"))
-                }
-                ShikimoriFilterType.RANOBE -> {
-                    results.addAll(fetchSearchList("/api/ranobe?search=$encodedQuery&limit=25", "ranobe"))
-                }
+            val term = query.trim()
+            if (term.isEmpty()) return@withContext Result.success(emptyList())
+            val sections = when (filter) {
+                ShikimoriFilterType.ANIME -> listOf("animes")
+                ShikimoriFilterType.MANGA -> listOf("mangas")
+                ShikimoriFilterType.RANOBE -> listOf("ranobe")
+                ShikimoriFilterType.ALL -> listOf("animes", "mangas", "ranobe")
             }
-
-            Result.success(results)
+            val fields = sections.joinToString(" ") { searchField(it) }
+            val data = graph("query Catalog(\$q: String!) { $fields }", JSONObject().put("q", term))
+            val encoded = URLEncoder.encode(term, "UTF-8")
+            val groups = sections.map { section ->
+                async {
+                    val items = data?.optJSONArray(section)
+                    val rows = items ?: fetchJsonArray("/api/$section?limit=25&search=$encoded")
+                        ?: return@async null
+                    (0 until rows.length()).mapNotNull { i ->
+                        val row = rows.optJSONObject(i) ?: return@mapNotNull null
+                        if (row.optLong("id") <= 0L) return@mapNotNull null
+                        val item = parseSearchResultItem(if (items == null) row else graphQlAsRest(row), section)
+                        item.takeUnless { section == "mangas" && it.targetType == WorkType.BOOK }
+                    }
+                }
+            }.awaitAll().filterNotNull()
+            check(groups.isNotEmpty()) { "Не удалось подключиться к Shikimori" }
+            Result.success(groups.flatten().distinctBy { it.endpoint to it.id })
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            e.printStackTrace()
             Result.failure(e)
         }
     }
 
-    suspend fun fetchDetails(
-        endpoint: String,
-        id: Long
-    ): Result<ParsedWorkMetadata> = withContext(Dispatchers.IO) {
+    suspend fun fetchDetails(endpoint: String, id: Long): Result<ParsedWorkMetadata> = withContext(Dispatchers.IO) {
         try {
-            val actualEndpoint = if (endpoint == "ranobe") "mangas" else endpoint
-            val detailsJson = fetchJson("/api/$actualEndpoint/$id")
-                ?: return@withContext Result.failure(Exception("Failed to load details from Shikimori"))
-
-            val rolesJsonArray = try {
-                fetchJsonArray("/api/$actualEndpoint/$id/roles")
-            } catch (_: Exception) {
-                null
-            }
-
-            val metadata = parseMetadata(detailsJson, rolesJsonArray, endpoint)
-            Result.success(metadata)
+            require(endpoint in setOf("animes", "mangas", "ranobe") && id > 0)
+            val field = if (endpoint == "animes") "animes" else "mangas"
+            val count = if (field == "animes") "episodes studios { name }" else "chapters volumes"
+            val query = "{ $field(ids: \"$id\", limit: 1) { id name russian english japanese synonyms kind url " +
+                "$count descriptionHtml airedOn { year month date } poster { originalUrl mainUrl } " +
+                "genres { name russian } personRoles { rolesEn person { name russian } } } }"
+            val row = graph(query)?.optJSONArray(field)?.optJSONObject(0)?.takeIf { it.optLong("id") == id }
+            val details = row?.let(::graphQlAsRest) ?: fetchJson("/api/$endpoint/$id")
+                ?: error("Не удалось загрузить карточку Shikimori")
+            val roles = if (row != null) row.optJSONArray("personRoles") else fetchJsonArray("/api/$endpoint/$id/roles")
+            Result.success(parseMetadata(details, roles, endpoint))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            e.printStackTrace()
             Result.failure(e)
         }
     }
 
-    private fun fetchSearchList(urlString: String, endpoint: String): List<ShikimoriSearchResult> {
-        val array = fetchJsonArray(urlString) ?: return emptyList()
-        val list = mutableListOf<ShikimoriSearchResult>()
-        for (i in 0 until array.length()) {
-            val item = array.optJSONObject(i) ?: continue
-            val parsed = parseSearchResultItem(item, endpoint)
-            list.add(parsed)
+    private fun graphQlAsRest(item: JSONObject): JSONObject = JSONObject(item.toString()).apply {
+        // GraphQL returns these titles as strings; REST returns arrays.
+        for (field in listOf("english", "japanese")) {
+            if (!item.isNull(field) && item.opt(field) is String) {
+                put(field, JSONArray().put(item.getString(field)))
+            }
         }
-        return list
+        val aired = item.optJSONObject("airedOn")
+        put("aired_on", aired?.stringOrEmpty("date")?.takeIf { it.isNotBlank() && it != "null" }
+            ?: aired?.optInt("year")?.takeIf { it > 0 }?.toString().orEmpty())
+        put("description", item.stringOrEmpty("descriptionHtml"))
+        put("image", JSONObject().put("original", item.optJSONObject("poster")?.stringOrEmpty("originalUrl").orEmpty()
+            .ifBlank { item.optJSONObject("poster")?.stringOrEmpty("mainUrl").orEmpty() }))
     }
 
     private fun parseSearchResultItem(obj: JSONObject, defaultEndpoint: String): ShikimoriSearchResult {
         val id = obj.getLong("id")
-        val name = obj.optString("name")
-        val russian = obj.optString("russian").ifBlank { name }
-        val kind = obj.optString("kind")
+        val name = obj.stringOrEmpty("name")
+        val russian = obj.stringOrEmpty("russian").ifBlank { name }
+        val kind = obj.stringOrEmpty("kind")
         val imageObj = obj.optJSONObject("image")
-        val imagePath = imageObj?.optString("original")
-            ?: imageObj?.optString("preview")
-            ?: imageObj?.optString("x96")
+        val imagePath = imageObj?.stringOrEmpty("original")?.takeIf { it.isNotBlank() }
+            ?: imageObj?.stringOrEmpty("preview")
+            ?: imageObj?.stringOrEmpty("x96")
         val coverUrl = imagePath?.takeIf { it.isNotBlank() }?.let {
             if (it.startsWith("http")) it else "${getBaseUrl()}$it"
         }
         val episodes = obj.optInt("episodes").takeIf { it > 0 }
         val chapters = obj.optInt("chapters").takeIf { it > 0 }
         val volumes = obj.optInt("volumes").takeIf { it > 0 }
-        val airedOn = obj.optString("aired_on")
+        val airedOn = obj.stringOrEmpty("aired_on")
         val year = airedOn.take(4).toIntOrNull()
-        val url = obj.optString("url")
+        val url = obj.stringOrEmpty("url")
 
         val targetType = when {
             defaultEndpoint == "animes" -> WorkType.ANIME
@@ -143,9 +181,8 @@ object ShikimoriClient {
         rolesArray: JSONArray?,
         endpoint: String
     ): ParsedWorkMetadata {
-        val id = json.optLong("id")
-        val name = json.optString("name")
-        val russian = json.optString("russian").ifBlank { name }
+        val name = json.stringOrEmpty("name")
+        val russian = json.stringOrEmpty("russian").ifBlank { name }
         val title = russian.ifBlank { name }
 
         // Alternative titles: name, english array, japanese array, synonyms array
@@ -172,7 +209,7 @@ object ShikimoriClient {
             }
         }
 
-        val kind = json.optString("kind").lowercase()
+        val kind = json.stringOrEmpty("kind").lowercase()
         val isRanobe = kind == "light_novel" || kind == "novel" || endpoint == "ranobe"
         val isAnime = endpoint == "animes"
 
@@ -189,7 +226,7 @@ object ShikimoriClient {
             else -> if (!isAnime && !isRanobe) MangaType.MANGA else null
         }
 
-        val airedOn = json.optString("aired_on")
+        val airedOn = json.stringOrEmpty("aired_on")
         val year = airedOn.take(4).toIntOrNull()
         val animeSeason = if (isAnime) parseSeason(airedOn) else null
 
@@ -205,25 +242,22 @@ object ShikimoriClient {
         val bookVolumes = if (workType == WorkType.BOOK) rawVolumes else null
 
         // Description
-        val rawDescription = json.optString("description")
+        val rawDescription = json.stringOrEmpty("description")
         val description = cleanShikimoriText(rawDescription)
 
         // Cover
-        val graphQLPoster = fetchPosterFromGraphQL(endpoint, id)
         val imageObj = json.optJSONObject("image")
-        val imagePath = imageObj?.optString("original")
-            ?: imageObj?.optString("preview")
-        val fallbackCoverUrl = imagePath?.takeIf { it.isNotBlank() }?.let {
+        val imagePath = imageObj?.stringOrEmpty("original")?.takeIf { it.isNotBlank() }
+            ?: imageObj?.stringOrEmpty("preview")
+        val coverUrl = imagePath?.takeIf { it.isNotBlank() }?.let {
             if (it.startsWith("http")) it else "${getBaseUrl()}$it"
         }
-        val coverUrl = graphQLPoster ?: fallbackCoverUrl
-
         // Genres
         val genres = mutableListOf<String>()
         json.optJSONArray("genres")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val g = arr.optJSONObject(i) ?: continue
-                val gRu = g.optString("russian").ifBlank { g.optString("name") }
+                val gRu = g.stringOrEmpty("russian").ifBlank { g.stringOrEmpty("name") }
                 if (gRu.isNotBlank()) {
                     val formatted = gRu.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
                     if (!genres.contains(formatted)) genres.add(formatted)
@@ -238,7 +272,7 @@ object ShikimoriClient {
             for (i in 0 until rolesArray.length()) {
                 val roleItem = rolesArray.optJSONObject(i) ?: continue
                 val person = roleItem.optJSONObject("person") ?: continue
-                val roles = roleItem.optJSONArray("roles")
+                val roles = roleItem.optJSONArray("rolesEn") ?: roleItem.optJSONArray("roles")
                 val isTargetRole = if (roles != null) {
                     var match = false
                     for (r in 0 until roles.length()) {
@@ -253,7 +287,7 @@ object ShikimoriClient {
                 } else false
 
                 if (isTargetRole) {
-                    val pName = person.optString("russian").ifBlank { person.optString("name") }
+                    val pName = person.stringOrEmpty("russian").ifBlank { person.stringOrEmpty("name") }
                     if (pName.isNotBlank() && !authorCandidates.contains(pName)) {
                         authorCandidates.add(pName)
                     }
@@ -269,7 +303,7 @@ object ShikimoriClient {
             json.optJSONArray("studios")?.let { arr ->
                 val studioList = mutableListOf<String>()
                 for (i in 0 until arr.length()) {
-                    val s = arr.optJSONObject(i)?.optString("name")
+                    val s = arr.optJSONObject(i)?.stringOrEmpty("name")
                     if (!s.isNullOrBlank()) studioList.add(s)
                 }
                 if (studioList.isNotEmpty()) {
@@ -279,7 +313,7 @@ object ShikimoriClient {
         }
 
         // Link
-        val urlPath = json.optString("url")
+        val urlPath = json.stringOrEmpty("url")
         val link = if (urlPath.isNotBlank()) {
             if (urlPath.startsWith("http")) urlPath else "${getBaseUrl()}$urlPath"
         } else null
@@ -347,121 +381,15 @@ object ShikimoriClient {
         // Strip remaining BBCode tags like [b], [/b], [i], [/i]
         text = text.replace(Regex("""\[/?[a-zA-Z0-9_-]+(?:=[^\]]*)?\]"""), "")
 
-        return text.trim()
+        return ParserUtils.cleanDescription(text)
     }
 
-    private fun fetchJson(pathOrUrl: String): JSONObject? {
-        val cleanPath = if (pathOrUrl.startsWith("http")) {
-            val idx = pathOrUrl.indexOf("/api/")
-            if (idx >= 0) pathOrUrl.substring(idx) else pathOrUrl
-        } else if (!pathOrUrl.startsWith("/")) "/$pathOrUrl" else pathOrUrl
+    private suspend fun fetchJson(path: String): JSONObject? = fetchRest(path) { JSONObject(it) }
 
-        val mirrors = ParserDomainManager.getMirrors(ParserDomainManager.SOURCE_SHIKIMORI)
-        for (mirror in mirrors) {
-            val fullUrl = if (cleanPath.startsWith("http")) cleanPath else "$mirror$cleanPath"
-            try {
-                val conn = openConnection(fullUrl)
-                try {
-                    if (conn.responseCode in 200..299) {
-                        val text = conn.inputStream.bufferedReader().use { it.readText() }
-                        if (!cleanPath.startsWith("http")) {
-                            ParserDomainManager.reportWorking(ParserDomainManager.SOURCE_SHIKIMORI, mirror)
-                        }
-                        return JSONObject(text)
-                    }
-                } finally {
-                    conn.disconnect()
-                }
-            } catch (_: Exception) {}
-            if (!cleanPath.startsWith("http")) {
-                ParserDomainManager.reportFailure(ParserDomainManager.SOURCE_SHIKIMORI, mirror)
-            }
-        }
-        return null
-    }
+    private suspend fun fetchJsonArray(path: String): JSONArray? = fetchRest(path) { JSONArray(it) }
 
-    private fun fetchJsonArray(pathOrUrl: String): JSONArray? {
-        val cleanPath = if (pathOrUrl.startsWith("http")) {
-            val idx = pathOrUrl.indexOf("/api/")
-            if (idx >= 0) pathOrUrl.substring(idx) else pathOrUrl
-        } else if (!pathOrUrl.startsWith("/")) "/$pathOrUrl" else pathOrUrl
-
-        val mirrors = ParserDomainManager.getMirrors(ParserDomainManager.SOURCE_SHIKIMORI)
-        for (mirror in mirrors) {
-            val fullUrl = if (cleanPath.startsWith("http")) cleanPath else "$mirror$cleanPath"
-            try {
-                val conn = openConnection(fullUrl)
-                try {
-                    if (conn.responseCode in 200..299) {
-                        val text = conn.inputStream.bufferedReader().use { it.readText() }
-                        if (!cleanPath.startsWith("http")) {
-                            ParserDomainManager.reportWorking(ParserDomainManager.SOURCE_SHIKIMORI, mirror)
-                        }
-                        return JSONArray(text)
-                    }
-                } finally {
-                    conn.disconnect()
-                }
-            } catch (_: Exception) {}
-            if (!cleanPath.startsWith("http")) {
-                ParserDomainManager.reportFailure(ParserDomainManager.SOURCE_SHIKIMORI, mirror)
-            }
-        }
-        return null
-    }
-
-    private fun openConnection(urlString: String): HttpURLConnection {
-        val url = URL(urlString)
-        val conn = url.openConnection() as HttpURLConnection
-        conn.setRequestProperty("User-Agent", USER_AGENT)
-        conn.setRequestProperty("Accept", "application/json")
-        conn.connectTimeout = 4000
-        conn.readTimeout = 6000
-        return conn
-    }
-
-    private fun fetchPosterFromGraphQL(endpoint: String, id: Long): String? {
-        val target = if (endpoint == "animes") "animes" else "mangas"
-        val query = """{ $target(ids: "$id", limit: 1) { poster { originalUrl mainUrl } } }"""
-        val mirrors = ParserDomainManager.getMirrors(ParserDomainManager.SOURCE_SHIKIMORI)
-
-        for (mirror in mirrors) {
-            try {
-                val url = URL("$mirror/api/graphql")
-                val conn = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    setRequestProperty("User-Agent", USER_AGENT)
-                    setRequestProperty("Content-Type", "application/json")
-                    setRequestProperty("Accept", "application/json")
-                    connectTimeout = 4000
-                    readTimeout = 6000
-                    doOutput = true
-                }
-                val body = JSONObject().put("query", query).toString()
-                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-                if (conn.responseCode in 200..299) {
-                    val respText = conn.inputStream.bufferedReader().use { it.readText() }
-                    conn.disconnect()
-                    val root = JSONObject(respText)
-                    val data = root.optJSONObject("data")
-                    val list = data?.optJSONArray(target)
-                    if (list != null && list.length() > 0) {
-                        val item = list.getJSONObject(0)
-                        val poster = item.optJSONObject("poster")
-                        val originalUrl = poster?.optString("originalUrl")?.takeIf { it.isNotBlank() }
-                        val mainUrl = poster?.optString("mainUrl")?.takeIf { it.isNotBlank() }
-                        val candidate = originalUrl ?: mainUrl
-                        if (candidate != null) {
-                            ParserDomainManager.reportWorking(ParserDomainManager.SOURCE_SHIKIMORI, mirror)
-                            return if (candidate.startsWith("http")) candidate else "$mirror$candidate"
-                        }
-                    }
-                } else {
-                    conn.disconnect()
-                }
-            } catch (_: Exception) {}
-            ParserDomainManager.reportFailure(ParserDomainManager.SOURCE_SHIKIMORI, mirror)
-        }
-        return null
+    private suspend fun <T> fetchRest(path: String, parse: (String) -> T): T? {
+        val response = request(path) ?: return null
+        return runCatching { parse(response) }.getOrNull()
     }
 }

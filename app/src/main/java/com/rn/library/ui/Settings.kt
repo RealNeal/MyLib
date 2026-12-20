@@ -30,6 +30,11 @@ object AppSettings {
     private const val KEY_TAB_LABEL_PREFIX = "tab_label_"
     private const val KEY_TAB_ICON_PREFIX = "tab_icon_"
     private const val KEY_TAB_ICON_URI_PREFIX = "tab_icon_uri_"
+    private const val KEY_READER_FONT_SIZE = "reader_font_size"
+    private const val KEY_READER_LINE_SPACING = "reader_line_spacing"
+    private const val KEY_READER_DARK = "reader_dark"
+    private const val KEY_READER_FIT_WIDTH = "reader_fit_width"
+    private const val KEY_READER_RTL = "reader_rtl"
 
     /**
      * Возвращает шаг инкремента для числовых полей.
@@ -258,6 +263,41 @@ object AppSettings {
             if (uri.isNullOrBlank()) remove(KEY_TAB_ICON_URI_PREFIX + tabKey)
             else putString(KEY_TAB_ICON_URI_PREFIX + tabKey, uri)
         }
+    }
+
+    fun getReaderFontSize(context: Context): Float = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .getFloat(KEY_READER_FONT_SIZE, 18f).coerceIn(12f, 36f)
+
+    fun setReaderFontSize(context: Context, value: Float) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit { putFloat(KEY_READER_FONT_SIZE, value.coerceIn(12f, 36f)) }
+    }
+
+    fun getReaderLineSpacing(context: Context): Float = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .getFloat(KEY_READER_LINE_SPACING, 1.35f)
+
+    fun setReaderLineSpacing(context: Context, value: Float) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit { putFloat(KEY_READER_LINE_SPACING, value) }
+    }
+
+    fun isReaderDark(context: Context): Boolean = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .getBoolean(KEY_READER_DARK, false)
+
+    fun setReaderDark(context: Context, value: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit { putBoolean(KEY_READER_DARK, value) }
+    }
+
+    fun isReaderFitWidth(context: Context): Boolean = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .getBoolean(KEY_READER_FIT_WIDTH, true)
+
+    fun setReaderFitWidth(context: Context, value: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit { putBoolean(KEY_READER_FIT_WIDTH, value) }
+    }
+
+    fun isReaderRtl(context: Context): Boolean = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .getBoolean(KEY_READER_RTL, false)
+
+    fun setReaderRtl(context: Context, value: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit { putBoolean(KEY_READER_RTL, value) }
     }
 
     fun getLanguage(context: Context): Language = LanguageState.storedLanguage(context)

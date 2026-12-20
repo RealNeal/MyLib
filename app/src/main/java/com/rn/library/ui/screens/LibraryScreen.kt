@@ -43,6 +43,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import com.rn.library.ui.components.LocalClassicNavigation
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -103,6 +105,8 @@ import com.rn.library.util.WindowWidthClass
 import com.rn.library.util.rememberWindowSizeInfo
 import com.rn.library.ui.theme.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
 // Порядок сортировки списка произведений
@@ -400,6 +404,13 @@ fun Work.matchesSearchQuery(query: String): Boolean {
     return false
 }
 
+private data class LibraryTab(
+    val item: NavigationItem,
+    val works: List<Work>,
+    val list: LazyListState,
+    val grid: LazyGridState
+)
+
 @Composable
 fun LibraryScreen(
     currentTheme: AppTheme = AppTheme.DARK,
@@ -479,6 +490,7 @@ fun LibraryScreen(
         mutableStateOf(prefs.getBoolean("tab_tv_enabled", true))
     }
 
+    var classicNavigation by remember { mutableStateOf(prefs.getBoolean("classic_navigation", false)) }
     var tabLabels by remember {
         mutableStateOf(
             listOf("books", "anime", "manga", "series", "profile")
@@ -560,6 +572,7 @@ fun LibraryScreen(
     var isTagOrGenreQuery by remember { mutableStateOf(false) }
     var statusFilter by remember { mutableStateOf<WorkStatus?>(null) }
     var showAddWorkScreen by remember { mutableStateOf<Boolean>(false) }
+    var showCustomization by rememberSaveable { mutableStateOf(false) }
     var showGenreTagScreen by remember { mutableStateOf(false) }
     var showTopMenu by remember { mutableStateOf(false) }
     var showColorSettingsDialog by remember { mutableStateOf(false) }
@@ -599,6 +612,7 @@ fun LibraryScreen(
     }
     var sessionCoverByWorkId by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var selectedWork by remember { mutableStateOf<Work?>(null) }
+    var showReaderWork by remember { mutableStateOf<Work?>(null) }
     var editingWork by remember { mutableStateOf<Work?>(null) }
     var workToDelete by remember { mutableStateOf<Work?>(null) }
     var expandedCoverWork by remember { mutableStateOf<Work?>(null) }
@@ -608,8 +622,8 @@ fun LibraryScreen(
     /** Счётчик повторного выбора вкладки «Профиль» (закрытие Настроек и др. оверлеев). */
     var profileReselectSignal by remember { mutableStateOf(0) }
 
-    LaunchedEffect(showGenreTagScreen, showAddWorkScreen, selectedWork) {
-        if (showGenreTagScreen || showAddWorkScreen || selectedWork != null) {
+    LaunchedEffect(showGenreTagScreen, showAddWorkScreen, selectedWork, showReaderWork) {
+        if (showGenreTagScreen || showAddWorkScreen || selectedWork != null || showReaderWork != null) {
             focusManager.clearFocus()
             keyboardController?.hide()
         }
@@ -654,7 +668,7 @@ fun LibraryScreen(
     }
 
     // Общий back: закрываем экран жанров/тегов, добавления или просмотра произведения.
-    BackHandler(enabled = showGenreTagScreen || showAddWorkScreen || (selectedWork != null && expandedCoverWork == null)) {
+    BackHandler(enabled = showReaderWork == null && (showGenreTagScreen || showAddWorkScreen || (selectedWork != null && expandedCoverWork == null))) {
         when {
             showGenreTagScreen -> {
                 showGenreTagScreen = false
@@ -673,9 +687,11 @@ fun LibraryScreen(
         }
     }
 
-    // Подгружаем каталог при старте и при каждой смене вкладки (после импорта с Профиля список не «залипает»).
-    LaunchedEffect(selectedItem) {
-        works = repository.getAllWorks()
+    // The profile publishes its imports directly. Avoid a blocking database read on every tab change.
+    LaunchedEffect(repository) {
+        val previous = works
+        val initial = withContext(Dispatchers.IO) { repository.getAllWorks() }
+        if (works === previous) works = initial
     }
 
     // При заходе в приложение — случайная обложка; при >2 не повторяем предыдущую.
@@ -802,16 +818,17 @@ fun LibraryScreen(
     val titleColorBetween = TitleColorBetween()
 
     val windowInfo = rememberWindowSizeInfo()
+    CompositionLocalProvider(LocalClassicNavigation provides classicNavigation) {
         val useNavRail = windowInfo.isLandscape
         val bottomBarClearance = if (useNavRail) 16.dp else bottomNavigationClearance()
 
         val view = LocalView.current
-        DisposableEffect(windowInfo.isLandscape, windowInfo.heightClass) {
+        DisposableEffect(windowInfo.isLandscape, windowInfo.heightClass, showReaderWork) {
             val activity = (view.context as? Activity)
                 ?: (view.context as? ContextWrapper)?.baseContext as? Activity
             activity?.window?.let { window ->
                 val controller = WindowCompat.getInsetsController(window, view)
-                if (windowInfo.isLandscape && windowInfo.heightClass == WindowHeightClass.COMPACT) {
+                if (showReaderWork != null || (windowInfo.isLandscape && windowInfo.heightClass == WindowHeightClass.COMPACT)) {
                     controller.hide(WindowInsetsCompat.Type.systemBars())
                     controller.systemBarsBehavior =
                         WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -1072,7 +1089,9 @@ fun LibraryScreen(
 
                             if (!showAddWorkScreen) {
                                 AnimatedContent(
-                                    targetState = selectedItem,
+                                    // Keep the outgoing tab on its own list, including its filters and scroll offset.
+                                    targetState = LibraryTab(selectedItem, filteredWorks, listState, gridState),
+                                    contentKey = { it.item },
                                     modifier = Modifier.fillMaxSize(),
                                     transitionSpec = {
                                         fun navIndex(item: NavigationItem): Int = when (item) {
@@ -1083,8 +1102,8 @@ fun LibraryScreen(
                                             NavigationItem.Profile -> 4
                                         }
 
-                                        val oldIndex = navIndex(initialState)
-                                        val newIndex = navIndex(targetState)
+                                        val oldIndex = navIndex(initialState.item)
+                                        val newIndex = navIndex(targetState.item)
                                         val animDuration = 135
                                         val slideSpec = tween<androidx.compose.ui.unit.IntOffset>(
                                             durationMillis = animDuration,
@@ -1112,8 +1131,8 @@ fun LibraryScreen(
                                         }
                                     },
                                     label = "TabContentTransition"
-                                ) { targetTab ->
-                                    when (targetTab) {
+                                ) { tab ->
+                                    when (val targetTab = tab.item) {
                                         NavigationItem.Profile -> {
                                             ProfileScreen(
                                                 currentLanguage = languageState.currentLanguage,
@@ -1239,44 +1258,23 @@ fun LibraryScreen(
                                                     showAddWorkScreen = true
                                                 },
                                                 profileReselectSignal = profileReselectSignal,
+                                                onWorksUpdated = { works = it },
                                                 onScrollStateChange = { shouldHide ->
                                                     isHeaderVisible = !shouldHide
                                                 },
                                                 works = works,
+                                                onOpenCustomization = { showCustomization = true },
                                                 onOpenGenreTagScreen = { showGenreTagScreen = true },
                                                 modifier = Modifier.fillMaxSize()
                                             )
                                         }
 
                                         else -> {
-                                            val currentTabType = when (targetTab) {
-                                                NavigationItem.Books -> WorkType.BOOK
-                                                NavigationItem.Anime -> WorkType.ANIME
-                                                NavigationItem.Manga -> WorkType.MANGA
-                                                NavigationItem.TVSeries -> WorkType.SERIES
-                                                else -> null
-                                            }
-                                            val tabWorks = remember(
-                                                works,
-                                                currentTabType,
-                                                statusFilter,
-                                                searchQuery,
-                                                sortOrder
-                                            ) {
-                                                val list =
-                                                    if (currentTabType == null) emptyList() else works.filter { it.type == currentTabType }
-                                                val filtered = list.filter { work ->
-                                                    val matchesStatus =
-                                                        statusFilter == null || work.status == statusFilter
-                                                    val matchesQuery = work.matchesSearchQuery(searchQuery)
-                                                    matchesStatus && matchesQuery
-                                                }
-                                                sortWorks(filtered, sortOrder)
-                                            }
+                                            val tabWorks = tab.works
                                             if (isGridView) {
                                                 key(targetTab) {
                                                     LazyVerticalGrid(
-                                                        state = gridState,
+                                                        state = tab.grid,
                                                         columns = GridCells.Adaptive(minSize = 160.dp),
                                                         modifier = Modifier.fillMaxSize(),
                                                         userScrollEnabled = !showAddWorkScreen,
@@ -1317,7 +1315,7 @@ fun LibraryScreen(
                                                         contentAlignment = Alignment.TopCenter
                                                     ) {
                                                         LazyColumn(
-                                                            state = listState,
+                                                            state = tab.list,
                                                             modifier = Modifier
                                                                 .fillMaxSize()
                                                                 .widthIn(max = 720.dp),
@@ -1385,6 +1383,7 @@ fun LibraryScreen(
                                     showAddWorkScreen = true
                                 },
                                 onDelete = { workToDelete = work },
+                                onOpenReader = { showReaderWork = work },
                                 onSave = { updatedWork ->
                                     requestSaveWork(
                                         updatedWork,
@@ -1474,6 +1473,35 @@ fun LibraryScreen(
                         )
                     }
 
+                    showReaderWork?.let { readerWork ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(mainBackgroundColor)
+                        ) {
+                            key(readerWork.id) {
+                                ReaderScreen(
+                                    work = readerWork,
+                                    onBack = { showReaderWork = null },
+                                    onProgressSave = { updatedWork, close ->
+                                        val saved = repository.saveWork(
+                                            updatedWork,
+                                            preserveUpdatedAt = true,
+                                            recordActivity = updatedWork.progress != readerWork.progress
+                                        )
+                                        if (saved) {
+                                            works = works.map { if (it.id == updatedWork.id) updatedWork else it }
+                                            selectedWork = updatedWork
+                                            if (!close) showReaderWork = updatedWork
+                                        }
+                                        if (close) showReaderWork = null
+                                        saved
+                                    }
+                                )
+                            }
+                        }
+                    }
+
                     // Add/Edit Work Screen — полноэкранный слой поверх главного контейнера (закрывает поиск и чипы)
                     androidx.compose.animation.AnimatedVisibility(
                         visible = showAddWorkScreen,
@@ -1528,7 +1556,7 @@ fun LibraryScreen(
 
                     // Genre & Tag Settings Screen — полноэкранный слой поверх главного контейнера и нижней панели вкладок (как меню Добавить произведение)
                     androidx.compose.animation.AnimatedVisibility(
-                        visible = showGenreTagScreen,
+                        visible = showGenreTagScreen || showCustomization,
                         enter = fadeIn(
                             animationSpec = tween(
                                 200,
@@ -1559,7 +1587,20 @@ fun LibraryScreen(
                                     onClick = {}
                                 )
                         ) {
-                            GenreTagSettingsScreen(
+                            if (showCustomization) TabCustomizationScreen(
+                                tabLabels, tabIconKeys, tabIconUris,
+                                classicNavigation = classicNavigation,
+                                onClassicNavigationChange = {
+                                    classicNavigation = it
+                                    prefs.edit().putBoolean("classic_navigation", it).apply()
+                                },
+                                currentTheme = currentTheme, dynamicColorsEnabled = dynamicColorsEnabled,
+                                textColor = TitleColorBetween(), insetColor = SearchBarColor(),
+                                onDismiss = { showCustomization = false },
+                                onLabelChange = ::updateTabLabel,
+                                onIconChange = ::updateTabIcon,
+                                onCustomIconChange = ::updateTabIconUri
+                            ) else if (showGenreTagScreen) GenreTagSettingsScreen(
                                 onBack = {
                                     showGenreTagScreen = false
                                     works = repository.getAllWorks()
@@ -1695,4 +1736,5 @@ fun LibraryScreen(
                 }
             }
         }
+    }
 }

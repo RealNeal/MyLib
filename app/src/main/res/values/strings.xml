@@ -321,4 +321,162 @@
     <string name="stats_export_days">Days</string>
     <string name="stats_export_weeks">Weeks</string>
     <string name="stats_export_months">Months</string>
+    <string name="reader_file">Reader file</string>
+    <string name="reader_choose_file">Choose EPUB, FB2, FB2.ZIP, PDF, HTML, Markdown, TXT or CBZ</string>
+    <string name="reader_remove_file">Clear selected file</string>
+    <string name="reader_storage_internal">Internal storage</string>
+    <string name="reader_storage_external">External storage</string>
+    <string name="reader_format_unsupported">Choose an EPUB, FB2, FB2.ZIP, PDF, HTML, Markdown, TXT or CBZ file.</string>
+    <string name="reader_settings">Settings</string>
+    <string name="reader_font_size">Size</string>
+    <string name="reader_line_spacing">Lines</string>
+    <string name="reader_fit_width">Fit to width</string>
+    <string name="reader_fit_page">Fit to page</string>
+    <string name="reader_direction_ltr">Reading direction: left to right</string>
+    <string name="reader_direction_rtl">Reading direction: right to left</string>
+    <string name="reader_theme_light">Reader theme: light</string>
+    <string name="reader_theme_dark">Reader theme: dark</string>
+    <string name="reader_page_previous">Previous</string>
+    <string name="reader_page_next">Next</string>
+    <string name="reader_no_content">This file has no readable content.</string>
+    <string name="reader_load_failed">Could not open the reader file.</string>
+    <string name="reader_no_file">No reader file attached.</string>
+    <string name="reader_toc">Contents</string>
+    <string name="reader_sepia">Sepia</string>
+    <string name="reader_paged">Page mode</string>
+    <string name="reader_scroll">Vertical scrolling</string>
+    <string name="reader_add_note">Add note</string>
+    <string name="reader_font_error">Font could not be opened</string>
+    <string name="reader_book_tab">Contents</string>
+    <string name="reader_page_progress">%1$d / %2$d</string>
+    <string name="reader_notes">Notes and bookmarks</string>
+    <string name="reader_go_to">Go to</string>
+    <string name="reader_edit_note">Edit note</string>
+    <string name="reader_delete_note">Delete note</string>
+    <string name="reader_illustrations">Illustrations</string>
+    <string name="reader_show_illustration">Show illustration</string>
+    <string name="reader_page_number">Page %1$d</string>
+    <string name="reader_font">Font</string>
+    <string name="reader_import_font">Add font</string>
+    <string name="reader_footnote">Footnote</string>
+    <string name="reader_themes">Themes</string>
+    <string name="reader_theme_dim">Dim</string>
+    <string name="reader_margins">Margins</string>
+    <string name="reader_brightness">Brightness</string>
+    <string name="reader_auto">Auto</string>
+    <string name="reader_brightness_auto">Use system brightness</string>
+    <string name="reader_orientation">Orientation</string>
+    <string name="reader_auto_rotate">Auto-rotate</string>
+    <string name="reader_portrait">Portrait</string>
+    <string name="reader_landscape">Landscape</string>
+    <string name="reader_page_transition">Page transitions</string>
+    <string name="reader_transition_reveal">Reveal</string>
+    <string name="reader_transition_overlay">Overlay</string>
+    <string name="reader_transition_slide">Slide</string>
+    <string name="reader_transition_none">No animation</string>
+    <string name="reader_transition_flip">Page flip</string>
+    <string name="reader_hyphenation">Hyphenation</string>
+    <string name="reader_volume_keys">Button paging</string>
+    <string name="reader_off">Off</string>
+    <string name="reader_keys_normal">Standard</string>
+    <string name="reader_keys_inverted">Inverted</string>
+    <string name="reader_section_empty">This section is empty</string>
+    <string name="reader_close_menu">Close menu</string>
+    <string name="reader_less_settings">Fewer settings</string>
+    <string name="reader_more_settings">More settings</string>
+    <string name="reader_left_hand">Turn pages with left hand</string>
+    <string name="reader_search">Search in book</string>
+    <string name="reader_search_hint">Word, phrase or page number</string>
+    <string name="reader_search_clear">Clear search</string>
+    <string name="reader_search_go_page">Go to page %1$d</string>
+    <string name="reader_search_page_range">Enter a page from 1 to %1$d</string>
+    <string name="reader_search_help">Search the entire book by word or phrase, or enter a page number.</string>
+    <string name="reader_search_error">Search could not be completed. Try changing the query.</string>
+    <string name="reader_search_no_text">This file has no searchable text layer. Enter a page number to navigate.</string>
+    <string name="reader_search_empty">No matches found</string>
+    <string name="reader_search_results">Matches: %1$d</string>
+    <string name="reader_search_more">Show more</string>
+    <string name="reader_expand">Expand</string>
+    <string name="reader_collapse">Collapse</string>
+
+
+
+
+
+
+
+
+    <string name="reader_profiles">Themes</string>
+    <string name="reader_day">Day</string>
+    <string name="reader_night">Night</string>
+    <string name="reader_format">Paragraphs</string>
+    <string name="reader_navigation">Controls</string>
+    <string name="reader_dimming" formatted="false">Dimming, %</string>
+    <string name="reader_paper">Background</string>
+    <string name="reader_ink">Text</string>
+    <string name="reader_sample">This is how the book will look.</string>
+    <string name="reader_color_hint">Enter six hex digits for each color. Choose contrasting colors.</string>
+    <string name="reader_indent" formatted="false">First line indent, % of font size</string>
+    <string name="reader_gap" formatted="false">Paragraph spacing, % of font size</string>
+    <string name="reader_justify">Justify text</string>
+    <string name="reader_chapter_break">Start chapters on a new page</string>
+    <string name="reader_edge" formatted="false">Page turn area on each side, %</string>
+    <string name="reader_duration">Animation duration, ms</string>
+    <string name="reader_counter">Reading progress at bottom</string>
+    <string name="reader_spoilers">Hide upcoming illustrations</string>
+    <string name="reader_highlight">Highlight</string>
+    <string name="reader_underline">Underline</string>
+    <string name="reader_quote">Quote</string>
+    <string name="reader_bookmark">Bookmark</string>
+    <string name="reader_caption">Bookmark label</string>
+    <string name="reader_comment">Comment</string>
+    <string name="reader_gold">Yellow</string>
+    <string name="reader_green">Green</string>
+    <string name="reader_blue">Blue</string>
+    <string name="reader_pink">Pink</string>
+    <string name="reader_violet">Violet</string>
+    <string name="reader_return">Back to p. %1$d</string>
+    <string name="reader_weight">Font weight</string>
+    <string name="reader_bold">Bold text</string>
+    <string name="reader_heading_font">Headings · %1$s</string>
+    <string name="reader_same_font">Same as body text</string>
+    <string name="reader_letters" formatted="false">Letter spacing, %</string>
+    <string name="reader_spread">Two pages</string>
+    <string name="reader_spread_hint">Available in page mode on tablets or in landscape when there is enough space.</string>
+
+
+
+
+
+
+
+    <string name="reader_mark">Highlight and note</string>
+
+
+
+
+
+
+    <string name="reader_spread_number">%1$d–%2$d / %3$d</string>
+    <string name="reader_share">Share</string>
+    <string name="reader_transition_fade">Fade</string>
+    <string name="reader_custom_theme">Custom theme</string>
+    <string name="reader_paper_dim">Background dimming</string>
+    <string name="reader_ink_dim">Text dimming</string>
+    <string name="reader_menu_colors">Reader menu</string>
+    <string name="reader_menu_background">Menu background</string>
+    <string name="reader_menu_ink">Menu text</string>
+    <string name="reader_settings_accent">Settings buttons</string>
+    <string name="reader_settings_column">Settings sliders</string>
+    <string name="reader_collapse_menu">Collapse menu</string>
+    <string name="reader_expand_menu">Expand menu</string>
+    <string name="reader_low_contrast">Increase the contrast between text and background.</string>
+    <string name="classic_navigation">Classic bottom bar</string>
+    <string name="reader_choose_files">Choose one or more files</string>
+    <string name="reader_merged_count">Chapters in one reader: %1$d · Duplicates skipped: %2$d</string>
+    <string name="reader_manga_group">Choose ZIP, CBZ, PDF or images. Multiple files open together in numerical order.</string>
+    <string name="reader_book_group">Select several text books (EPUB, FB2, FB2.ZIP, TXT, HTML, Markdown) or several PDF/CBZ files to read them together.</string>
+    <string name="reader_choose_folder">Choose chapter folder</string>
+    <string name="reader_combine">Combine into one work</string>
+    <string name="export_select_folder">Could not save to Downloads. Choose a backup folder.</string>
 </resources>

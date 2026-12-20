@@ -54,7 +54,11 @@ class LibraryDatabaseHelper private constructor(context: Context) :
                 created_at INTEGER,
                 updated_at INTEGER,
                 genres_json TEXT,
-                tags_json TEXT
+                tags_json TEXT,
+                reader_file_path TEXT,
+                reader_storage TEXT,
+                reader_location TEXT,
+                reader_progress REAL
             );
             """.trimIndent()
         )
@@ -88,6 +92,12 @@ class LibraryDatabaseHelper private constructor(context: Context) :
                     "COALESCE(updated_at, CAST(strftime('%s','now') AS INTEGER) * 1000) " +
                     "WHERE created_at IS NULL"
             )
+        }
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE $TABLE_WORKS ADD COLUMN reader_file_path TEXT")
+            db.execSQL("ALTER TABLE $TABLE_WORKS ADD COLUMN reader_storage TEXT")
+            db.execSQL("ALTER TABLE $TABLE_WORKS ADD COLUMN reader_location TEXT")
+            db.execSQL("ALTER TABLE $TABLE_WORKS ADD COLUMN reader_progress REAL")
         }
     }
 
@@ -355,6 +365,10 @@ class LibraryDatabaseHelper private constructor(context: Context) :
             put("updated_at", work.updatedAt)
             put("genres_json", work.genres.toJsonString())
             put("tags_json", work.tags.toJsonString())
+            put("reader_file_path", work.readerFilePath)
+            put("reader_storage", work.readerStorage.name)
+            put("reader_location", work.readerLocation)
+            put("reader_progress", work.readerProgress)
         }
     }
 
@@ -402,7 +416,13 @@ class LibraryDatabaseHelper private constructor(context: Context) :
                 createdAt = cursor.getLongOrNull("created_at"),
                 updatedAt = cursor.getLongOrNull("updated_at"),
                 genres = parseStringList(cursor.getStringOrNull("genres_json")),
-                tags = parseStringList(cursor.getStringOrNull("tags_json"))
+                tags = parseStringList(cursor.getStringOrNull("tags_json")),
+                readerFilePath = cursor.getStringOrNull("reader_file_path"),
+                readerStorage = cursor.getStringOrNull("reader_storage")?.let {
+                    runCatching { ReaderStorage.valueOf(it) }.getOrNull()
+                } ?: ReaderStorage.INTERNAL,
+                readerLocation = cursor.getStringOrNull("reader_location"),
+                readerProgress = cursor.getDoubleOrNull("reader_progress")?.toFloat()
             )
         }.getOrNull()
     }
@@ -509,7 +529,7 @@ class LibraryDatabaseHelper private constructor(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "library.db"
-        private const val DATABASE_VERSION = 2
+        private const val DATABASE_VERSION = 3
 
         const val TABLE_WORKS = "works"
         const val TABLE_ACTIVITY_EVENTS = "activity_events"

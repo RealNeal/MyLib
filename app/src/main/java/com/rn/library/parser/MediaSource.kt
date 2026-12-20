@@ -20,7 +20,7 @@ enum class MediaSource(
     val lang: String
 ) {
     // Russian sources
-    SHIKIMORI("shikimori", "Shikimori", listOf(SourceCategory.ANIME, SourceCategory.MANGA), "RU"),
+    SHIKIMORI("shikimori", "Shikimori", listOf(SourceCategory.ANIME, SourceCategory.MANGA, SourceCategory.RANOBE), "RU"),
     MANGALIB("mangalib", "MangaLib", listOf(SourceCategory.MANGA), "RU"),
     RANOBELIB("ranobelib", "RanobeLib", listOf(SourceCategory.RANOBE), "RU"),
     ANIMELIB("animelib", "AnimeLib", listOf(SourceCategory.ANIME), "RU"),
@@ -38,8 +38,8 @@ enum class MediaSource(
     RANOBES("ranobes", "Ranobes", listOf(SourceCategory.RANOBE), "EN"),
     SCRIBBLEHUB("scribblehub", "ScribbleHub", listOf(SourceCategory.RANOBE), "EN"),
     MANGADEX("mangadex", "MangaDex", listOf(SourceCategory.MANGA), "EN"),
-    ANILIST("anilist", "AniList", listOf(SourceCategory.ANIME, SourceCategory.MANGA), "EN"),
-    MYANIMELIST("myanimelist", "MyAnimeList", listOf(SourceCategory.ANIME, SourceCategory.MANGA), "EN"),
+    ANILIST("anilist", "AniList", listOf(SourceCategory.ANIME, SourceCategory.MANGA, SourceCategory.RANOBE), "EN"),
+    MYANIMELIST("myanimelist", "MyAnimeList", listOf(SourceCategory.ANIME, SourceCategory.MANGA, SourceCategory.RANOBE), "EN"),
     WTRLAB("wtrlab", "WTR-LAB", listOf(SourceCategory.RANOBE), "EN"),
     IMDB("imdb", "IMDb", listOf(SourceCategory.FILMS), "EN");
 

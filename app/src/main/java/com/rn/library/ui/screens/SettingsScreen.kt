@@ -39,6 +39,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -72,7 +73,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import com.rn.library.R
 import com.rn.library.data.WorkRepository
 import com.rn.library.ui.AppSettings
@@ -143,6 +143,7 @@ fun SettingsScreen(
     onTabIconUriChange: (String, String?) -> Unit = { _, _ -> },
     isGridView: Boolean = false,
     onGridViewChange: (Boolean) -> Unit = {},
+    onOpenCustomization: () -> Unit,
     onOpenGenreTagScreen: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -174,25 +175,6 @@ fun SettingsScreen(
     var checkingUpdates by remember { mutableStateOf(false) }
     var availableRelease by remember { mutableStateOf<com.rn.library.update.GitHubRelease?>(null) }
     var activeSettingsColorPicker by remember { mutableStateOf<SettingsColorTarget?>(null) }
-    var customizationDialogVisible by remember { mutableStateOf(false) }
-    var pendingTabIconKey by remember { mutableStateOf<String?>(null) }
-    val customIconPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        val tabKey = pendingTabIconKey
-        if (uri != null && tabKey != null) {
-            try {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            } catch (_: SecurityException) {
-                // Some document providers do not offer persistable permissions.
-            }
-            onTabIconUriChange(tabKey, uri.toString())
-        }
-        pendingTabIconKey = null
-    }
     val scrollState = rememberScrollState()
 
     BackHandler(onBack = onBack)
@@ -297,7 +279,7 @@ fun SettingsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable { customizationDialogVisible = true }
+                            .clickable(onClick = onOpenCustomization)
                             .padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
@@ -704,23 +686,6 @@ fun SettingsScreen(
         }
     }
 
-    if (customizationDialogVisible) {
-        TabCustomizationDialog(
-            tabLabels = tabLabels,
-            tabIconKeys = tabIconKeys,
-            tabIconUris = tabIconUris,
-            textColor = settingsCardTextColor,
-            insetColor = settingsInsetSurfaceColor,
-            onDismiss = { customizationDialogVisible = false },
-            onLabelChange = onTabLabelChange,
-            onIconChange = onTabIconChange,
-            onCustomIconChange = onTabIconUriChange,
-            onPickCustomIcon = { tabKey ->
-                pendingTabIconKey = tabKey
-                customIconPickerLauncher.launch(arrayOf("image/*"))
-            }
-        )
-    }
 
 
         availableRelease?.let { release ->
@@ -863,57 +828,93 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun TabCustomizationDialog(
+internal fun TabCustomizationScreen(
     tabLabels: Map<String, String?>,
     tabIconKeys: Map<String, String?>,
     tabIconUris: Map<String, String?>,
+    classicNavigation: Boolean,
+    onClassicNavigationChange: (Boolean) -> Unit,
+    currentTheme: AppTheme,
+    dynamicColorsEnabled: Boolean,
     textColor: Color,
     insetColor: Color,
     onDismiss: () -> Unit,
     onLabelChange: (String, String?) -> Unit,
     onIconChange: (String, String?) -> Unit,
-    onCustomIconChange: (String, String?) -> Unit,
-    onPickCustomIcon: (String) -> Unit
+    onCustomIconChange: (String, String?) -> Unit
 ) {
+    BackHandler(onBack = onDismiss)
+    val context = LocalContext.current
+    var pendingTabIconKey by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    val customIconPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val tabKey = pendingTabIconKey
+        if (uri != null && tabKey != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: SecurityException) {
+                // Some document providers do not offer persistable permissions.
+            }
+            onCustomIconChange(tabKey, uri.toString())
+        }
+        pendingTabIconKey = null
+    }
+    val onPickCustomIcon: (String) -> Unit = { key ->
+        pendingTabIconKey = key
+        customIconPickerLauncher.launch(arrayOf("image/*"))
+    }
     val scrollState = rememberScrollState()
 
-    Dialog(onDismissRequest = onDismiss) {
-        Card(
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MainBackgroundColor())
+            .navigationBarsPadding()
+    ) {
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = insetColor)
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 40.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource(R.string.back),
+                        tint = textColor
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.tab_customization),
+                    color = textColor,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(start = 8.dp)
+                )
+            }
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
+                    .weight(1f)
+                    .verticalScroll(scrollState)
+                    .padding(bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = stringResource(R.string.tab_customization),
-                        color = textColor,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.SemiBold
+                    tabSwitchRow(
+                        stringResource(R.string.classic_navigation), classicNavigation,
+                        onClassicNavigationChange, currentTheme, dynamicColorsEnabled, textColor
                     )
-                    TextButton(onClick = onDismiss) {
-                        Text(stringResource(R.string.close))
-                    }
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 600.dp)
-                        .verticalScroll(scrollState),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
                     tabCustomizationRow(
                         defaultLabel = stringResource(R.string.tab_books),
                         defaultIconKey = "menu_book",
@@ -983,7 +984,6 @@ private fun TabCustomizationDialog(
             }
         }
     }
-}
 
 @Composable
 private fun tabSwitchRow(
@@ -999,7 +999,7 @@ private fun tabSwitchRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(text = label, color = textColor, fontSize = 16.sp)
+        Text(text = label, color = textColor, fontSize = 16.sp, modifier = Modifier.weight(1f))
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,

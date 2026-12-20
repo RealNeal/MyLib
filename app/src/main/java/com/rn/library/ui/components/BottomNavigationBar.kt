@@ -1,9 +1,23 @@
 package com.rn.library.ui.components
 
 import androidx.annotation.StringRes
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.layout
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import kotlin.math.roundToInt
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.Image
@@ -15,7 +29,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,12 +42,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.rememberAsyncImagePainter
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.ui.graphics.graphicsLayer
 import com.rn.library.R
 import com.rn.library.ui.screens.AppTheme
 import com.rn.library.ui.theme.*
@@ -113,14 +122,19 @@ fun tabBackgroundColor(
     }
 }
 
-internal fun bottomNavInnerHeight(compactHeight: Boolean) =
-    if (compactHeight) 64.dp else 88.dp
+internal val LocalClassicNavigation = compositionLocalOf { false }
+
+internal fun bottomNavInnerHeight(compactHeight: Boolean, classic: Boolean = false) = when {
+    !classic -> 48.dp
+    compactHeight -> 64.dp
+    else -> 84.dp
+}
 
 @Composable
 fun bottomNavigationClearance(): Dp {
     val windowInfo = rememberWindowSizeInfo()
     val compact = windowInfo.isLandscape || windowInfo.heightClass == WindowHeightClass.COMPACT
-    return bottomNavInnerHeight(compact) +
+    return bottomNavInnerHeight(compact, LocalClassicNavigation.current) +
         WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 }
 
@@ -141,8 +155,11 @@ fun BottomNavigationBar(
 ) {
     val windowInfo = rememberWindowSizeInfo()
     val isCompactHeight = windowInfo.isLandscape || windowInfo.heightClass == WindowHeightClass.COMPACT
-    val barHeight = bottomNavInnerHeight(isCompactHeight)
-    val panelColor = PanelColor()
+    val classic = LocalClassicNavigation.current
+    val barHeight = bottomNavInnerHeight(isCompactHeight, classic)
+    val outer = if (classic) (if (isCompactHeight) 3.dp else 7.dp) else 4.dp
+    val inner = if (classic) (if (isCompactHeight) 5.dp else 8.dp) else 4.dp
+    val panelColor = if (currentTheme == AppTheme.DARK) Color(0xFF252525) else PanelColor()
     val items = buildList {
         if (booksEnabled) add(NavigationItem.Books)
         if (animeEnabled) add(NavigationItem.Anime)
@@ -151,113 +168,96 @@ fun BottomNavigationBar(
         add(NavigationItem.Profile)
     }
 
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(panelColor)
-            .windowInsetsPadding(WindowInsets.navigationBars)
-            .height(barHeight),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        items.forEach { item ->
-            NavigationButton(
-                item = item,
-                label = labelOverrides[item.key]?.takeIf { it.isNotBlank() }
-                    ?: stringResource(item.labelRes),
-                icon = TabIconOption.fromKey(iconOverrides[item.key])?.icon ?: item.icon,
-                iconUri = iconUriOverrides[item.key],
-                isSelected = item == selectedItem,
-                onClick = { onItemSelected(item) },
-                currentTheme = currentTheme,
-                dynamicColorsEnabled = dynamicColorsEnabled
-            )
+    val backdrop = MainBackgroundColor()
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+        if (!classic) {
+            val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            Spacer(Modifier.fillMaxWidth().height(bottom + barHeight + 20.dp).background(
+                Brush.verticalGradient(
+                    0f to backdrop.copy(alpha = 0f),
+                    .55f to backdrop.copy(alpha = .7f),
+                    1f to backdrop
+                )
+            ))
+        }
+        Box(
+            Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(horizontal = if (classic) 8.dp else 16.dp)
+                .widthIn(max = if (classic) 540.dp else 400.dp)
+                .fillMaxWidth().height(barHeight)
+        ) {
+            Spacer(Modifier.matchParentSize().padding(vertical = outer)
+                .shadow(if (classic) 8.dp else 4.dp, CircleShape)
+                .background(panelColor))
+            BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = inner)) {
+                // All tabs share one row, including custom labels and user-supplied icons.
+                val extra = (maxWidth - 48.dp * items.size.toFloat()).coerceIn(0.dp, if (classic) 80.dp else 70.dp)
+                val baseWidth = (maxWidth - extra) / items.size.toFloat()
+                Row(Modifier.fillMaxSize().selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
+                    items.forEach { item ->
+                        val selected = item == selectedItem
+                        val fraction by animateFloatAsState(if (selected) 1f else 0f, tween(260), label = "tabWidth")
+                        val option = TabIconOption.fromKey(iconOverrides[item.key])
+                            ?: TabIconOption.fromKey(item.defaultIconKey)
+                        val label = labelOverrides[item.key]?.takeIf { it.isNotBlank() } ?: stringResource(item.labelRes)
+                        val uri = iconUriOverrides[item.key]
+                        val tint by animateColorAsState(
+                            if (selected) {
+                                if (dynamicColorsEnabled) MaterialTheme.colorScheme.onSecondaryContainer
+                                else StaticTabContentColor()
+                            } else BottomPanelIconColor().copy(alpha = .7f), tween(210), label = "tabTint"
+                        )
+                        val highlight = if (dynamicColorsEnabled) MaterialTheme.colorScheme.secondaryContainer
+                            else StaticTabBackgroundColor()
+                        Row(
+                            Modifier.weight((baseWidth + extra * fraction).value.coerceAtLeast(1f))
+                                .fillMaxHeight()
+                                .selectable(selected, interactionSource = remember { MutableInteractionSource() },
+                                    indication = null, role = Role.Tab) { onItemSelected(item) }
+                                .padding(vertical = outer + inner)
+                                .clip(CircleShape)
+                                .background(highlight.copy(alpha = highlight.alpha * fraction))
+                                .padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val size = Modifier.size(if (classic) 26.dp else 20.dp)
+                            if (uri.isNullOrBlank()) {
+                                val icon = if (selected) option?.icon ?: item.icon else option?.outline() ?: item.icon
+                                Icon(icon, label, size, tint = tint)
+                            } else {
+                                Image(rememberAsyncImagePainter(uri), label, size)
+                            }
+                            if (extra >= 24.dp) {
+                                // Measure once at full width. Only the visible slice changes during the transition.
+                                Text(label, Modifier.clearAndSetSemantics { }.clipToBounds().layout { measurable, constraints ->
+                                    val width = extra.roundToPx()
+                                    val child = measurable.measure(constraints.copy(minWidth = 0, maxWidth = width))
+                                    layout((child.width * fraction).roundToInt().coerceAtMost(constraints.maxWidth), child.height) {
+                                        child.placeRelative(0, 0)
+                                    }
+                                }.padding(start = if (classic) 7.dp else 5.dp).alpha(fraction),
+                                    color = tint, fontSize = if (classic) 15.sp else 13.sp, fontWeight = FontWeight.Medium,
+                                    maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
-@Composable
-private fun NavigationButton(
-    item: NavigationItem,
-    label: String,
-    icon: ImageVector,
-    iconUri: String?,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-    currentTheme: AppTheme,
-    dynamicColorsEnabled: Boolean
-) {
-    val iconColor = BottomPanelIconColor()
-    val labelColor = BottomPanelLabelColor()
-    val selectedContentColor = tabContentColor(currentTheme, dynamicColorsEnabled)
-    val selectedBackgroundColor = tabBackgroundColor(dynamicColorsEnabled)
-
-    val animatedScale by animateFloatAsState(
-        targetValue = if (isSelected) 1.05f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
-        label = "navScale"
-    )
-    val animatedIconColor by animateColorAsState(
-        targetValue = if (isSelected) selectedContentColor else iconColor,
-        animationSpec = tween(200, easing = FastOutSlowInEasing),
-        label = "navIconColor"
-    )
-    val animatedLabelColor by animateColorAsState(
-        targetValue = if (isSelected) selectedContentColor else labelColor,
-        animationSpec = tween(200, easing = FastOutSlowInEasing),
-        label = "navLabelColor"
-    )
-    val animatedBackgroundColor by animateColorAsState(
-        targetValue = if (isSelected) selectedBackgroundColor else Color.Transparent,
-        animationSpec = tween(200, easing = FastOutSlowInEasing),
-        label = "navBgColor"
-    )
-
-    Column(
-        modifier = Modifier
-            .graphicsLayer {
-                scaleX = animatedScale
-                scaleY = animatedScale
-            }
-            .clip(CircleShape)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
-            )
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(animatedBackgroundColor),
-            contentAlignment = Alignment.Center
-        ) {
-            if (iconUri.isNullOrBlank()) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    tint = animatedIconColor,
-                    modifier = Modifier.size(28.dp)
-                )
-            } else {
-                Image(
-                    painter = rememberAsyncImagePainter(model = iconUri),
-                    contentDescription = label,
-                    modifier = Modifier.size(28.dp)
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = label,
-            color = animatedLabelColor,
-            fontSize = 12.sp,
-            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 1
-        )
-    }
+private fun TabIconOption.outline(): ImageVector = when (this) {
+    TabIconOption.MENU_BOOK -> Icons.AutoMirrored.Outlined.MenuBook
+    TabIconOption.MOVIE -> Icons.Outlined.Movie
+    TabIconOption.AUTO_STORIES -> Icons.Outlined.AutoStories
+    TabIconOption.TV -> Icons.Outlined.Tv
+    TabIconOption.PERSON -> Icons.Outlined.Person
+    TabIconOption.HOME -> Icons.Outlined.Home
+    TabIconOption.LIBRARY_BOOKS -> Icons.Outlined.LibraryBooks
+    TabIconOption.VIDEO_LIBRARY -> Icons.Outlined.VideoLibrary
+    TabIconOption.STAR -> Icons.Outlined.StarBorder
+    TabIconOption.FAVORITE -> Icons.Outlined.FavoriteBorder
+    TabIconOption.CATEGORY -> Icons.Outlined.Category
+    TabIconOption.BOOKMARK -> Icons.Outlined.BookmarkBorder
 }

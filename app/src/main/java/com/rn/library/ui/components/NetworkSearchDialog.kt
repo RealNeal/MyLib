@@ -53,7 +53,7 @@ import kotlinx.coroutines.launch
 fun NetworkSearchDialog(
     initialQuery: String = "",
     initialSource: MediaSource = MediaSource.SHIKIMORI,
-    initialFilter: ShikimoriFilterType = ShikimoriFilterType.ALL,
+    initialCategory: SourceCategory,
     workId: String,
     repository: WorkRepository,
     onDismiss: () -> Unit,
@@ -71,12 +71,16 @@ fun NetworkSearchDialog(
 
     var query by remember { mutableStateOf(initialQuery) }
     var selectedCategory by remember {
-        mutableStateOf(initialSource.categories.firstOrNull() ?: SourceCategory.RANOBE)
+        mutableStateOf(initialCategory)
     }
     var selectedLanguage by remember { mutableStateOf("ALL") } // "ALL", "RU", "EN"
     val enrichFromOtherSources = remember { AppSettings.isSearchOtherSourcesEnabled(context) }
     var currentSource by remember { mutableStateOf(initialSource) }
-    var currentFilter by remember { mutableStateOf(initialFilter) }
+    val currentFilter = when (selectedCategory) {
+        SourceCategory.ANIME, SourceCategory.FILMS -> ShikimoriFilterType.ANIME
+        SourceCategory.MANGA -> ShikimoriFilterType.MANGA
+        SourceCategory.RANOBE -> ShikimoriFilterType.RANOBE
+    }
     var searchResults by remember { mutableStateOf<List<ShikimoriSearchResult>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
     var isImportingDetails by remember { mutableStateOf(false) }
@@ -482,46 +486,6 @@ fun NetworkSearchDialog(
                         Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(stringResource(R.string.network_load_by_link))
-                    }
-                } else {
-                    // Category filter chips for sources that support them (Shikimori, AniList, MyAnimeList)
-                    val supportsCategoryFilter = currentSource in listOf(
-                        MediaSource.SHIKIMORI,
-                        MediaSource.ANILIST,
-                        MediaSource.MYANIMELIST
-                    )
-
-                    if (supportsCategoryFilter) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            val filters = listOf(
-                                ShikimoriFilterType.ALL to stringResource(R.string.filter_all),
-                                ShikimoriFilterType.ANIME to stringResource(R.string.anime),
-                                ShikimoriFilterType.MANGA to stringResource(R.string.manga),
-                                ShikimoriFilterType.RANOBE to stringResource(R.string.filter_ranobe)
-                            )
-
-                            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
-                                filters.forEach { (filter, label) ->
-                                    val selected = currentFilter == filter
-                                    FilterChip(
-                                        selected = selected,
-                                        onClick = {
-                                            currentFilter = filter
-                                            if (query.isNotBlank()) {
-                                                executeSearch(query, currentSource, filter)
-                                            }
-                                        },
-                                        label = { Text(label, fontSize = 12.sp) },
-                                        shape = RoundedCornerShape(10.dp)
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
 

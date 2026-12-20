@@ -31,9 +31,16 @@ data class BookImportResult(
     val errorMessage: String? = null
 )
 
+data class ReaderFileImportResult(
+    val path: String,
+    val displayName: String,
+    val storage: ReaderStorage
+)
+
 class WorkRepository(val context: Context) {
     private val dbHelper = LibraryDatabaseHelper.getInstance(context)
     private val activityDeltaLog = ActivityDeltaLog(context)
+    private val readerBackup = ReaderBackup(context.filesDir)
 
     private data class TreeDocument(
         val uri: Uri,
@@ -408,14 +415,15 @@ class WorkRepository(val context: Context) {
         } catch (_: Exception) {}
     }
 
-    private data class ExportCoverHints(
+    private data class ExportHints(
         val exportBase: String? = null,
         val exportCoverNames: List<String> = emptyList(),
+        val readerAttachment: String? = null,
     )
 
     private fun workToMarkdown(
         work: Work,
-        exportHints: ExportCoverHints? = null,
+        exportHints: ExportHints? = null,
     ): String {
         val sb = StringBuilder()
         sb.appendLine("---")
@@ -424,6 +432,10 @@ class WorkRepository(val context: Context) {
         sb.appendLine("type: ${work.type.name}")
         sb.appendLine("status: ${work.status.name}")
         if (exportHints != null) {
+            sb.appendLine("readerStorage: ${work.readerStorage.name}")
+            work.readerLocation?.let { sb.appendLine("readerLocation: ${escapeMarkdown(it)}") }
+            work.readerProgress?.let { sb.appendLine("readerProgress: $it") }
+            exportHints.readerAttachment?.let { sb.appendLine("readerAttachment: $it") }
             exportHints.exportBase?.let {
                 sb.appendLine("exportBase: ${escapeMarkdown(it)}")
             }
@@ -498,7 +510,8 @@ class WorkRepository(val context: Context) {
         work.note?.let {
             sb.appendLine("note: ${escapeMarkdown(it)}")
         }
-        val allLinks = work.allLinks()
+        val legacyPath = readerBackup.legacyFile(work)?.absolutePath
+        val allLinks = work.allLinks().filterNot { it == legacyPath || it == work.readerFilePath }
         if (allLinks.isNotEmpty()) {
             sb.appendLine("links: ${encodeList(allLinks)}")
         }
@@ -641,7 +654,10 @@ class WorkRepository(val context: Context) {
                 createdAt = createdAt,
                 updatedAt = updatedAt,
                 genres = genres,
-                tags = tags
+                tags = tags,
+                readerStorage = if (properties["readerStorage"] == "EXTERNAL") ReaderStorage.EXTERNAL else ReaderStorage.INTERNAL,
+                readerLocation = properties["readerLocation"],
+                readerProgress = properties["readerProgress"]?.toFloatOrNull()?.takeIf { it in 0f..1f }
             )
         } catch (e: Exception) {
             e.printStackTrace()
@@ -657,13 +673,22 @@ class WorkRepository(val context: Context) {
             context.contentResolver.openInputStream(uri)?.use { input ->
                 val text = input.bufferedReader().readText()
                 val work = parseMarkdownContent(text) ?: return false
-                saveWork(work, preserveUpdatedAt = true, recordActivity = false)
+                saveBackup(work, parseExportHints(text)) { name ->
+                    // A standalone content URI grants no access to neighbouring documents.
+                    if (uri.scheme != "file") null
+                    else File(File(requireNotNull(uri.path)).parentFile, name).inputStream()
+                }
             } ?: false
         } catch (e: Exception) {
             e.printStackTrace()
             false
         }
     }
+
+    private fun saveBackup(work: Work, hints: ExportHints, open: (String) -> InputStream?): Boolean =
+        readerBackup.restore(work, getWorkById(work.id), hints.readerAttachment, open) {
+            saveWork(it, preserveUpdatedAt = true, recordActivity = false)
+        }
 
     fun importExportedBackupsFromTree(
         context: Context,
@@ -672,6 +697,8 @@ class WorkRepository(val context: Context) {
         val errors = mutableListOf<String>()
         return try {
             val allDocs = collectTreeDocuments(context, treeUri)
+            val attachments = allDocs.filter { it.name.endsWith(".reader") }
+                .associateBy { it.relativePath to it.name }
             val markdownDocs = allDocs.filter { it.name.endsWith(".md", ignoreCase = true) }
             val imageDocs = allDocs.filter { isImageName(it.name) }
             var imported = 0
@@ -694,7 +721,7 @@ class WorkRepository(val context: Context) {
                         errors += context.getString(R.string.import_error_invalid_markdown, doc.name)
                         return@forEach
                     }
-                    val hints = parseExportCoverHints(text)
+                    val hints = parseExportHints(text)
                     val exportBase = hints.exportBase ?: doc.name.substringBeforeLast('.')
                     val importedCoverPaths = importCoversFromDocuments(
                         context = context,
@@ -704,7 +731,10 @@ class WorkRepository(val context: Context) {
                         workId = parsed.id,
                     )
                     val workToSave = applyImportedCovers(parsed, importedCoverPaths)
-                    if (saveWork(workToSave, preserveUpdatedAt = true, recordActivity = false)) {
+                    val saved = saveBackup(workToSave, hints) { name ->
+                        attachments[doc.relativePath to name]?.let { context.contentResolver.openInputStream(it.uri) }
+                    }
+                    if (saved) {
                         imported++
                     } else {
                         errors += context.getString(R.string.import_error_save_failed, doc.name)
@@ -726,13 +756,62 @@ class WorkRepository(val context: Context) {
         return importBookFromUriDetailed(context, uri).work
     }
 
+    /** Копирует один EPUB/TXT/CBZ-файл для читалки во внутреннее или внешнее хранилище приложения. */
+    fun importReaderFileFromUri(
+        context: Context,
+        uri: Uri,
+        storage: ReaderStorage,
+        checkActive: () -> Unit = {}
+    ): ReaderFileImportResult? {
+        var pending: File? = null
+        return try {
+            val displayName = queryDisplayName(context, uri) ?: "reader_file"
+            val extension = displayName.substringAfterLast('.', "").lowercase(Locale.getDefault())
+            if (extension !in readerExtensions || (extension == "zip" && !displayName.endsWith(".fb2.zip", true))) return null
+
+            val baseDir = when (storage) {
+                ReaderStorage.INTERNAL -> context.filesDir
+                ReaderStorage.EXTERNAL -> checkNotNull(context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS)) {
+                    "Внешнее хранилище недоступно"
+                }
+            }
+            val targetDir = File(baseDir, "reader_files").apply { mkdirs() }
+            val safeName = displayName.replace(Regex("[^A-Za-z0-9._ -]"), "_")
+            val targetFile = File(targetDir, "${UUID.randomUUID()}_$safeName")
+            pending = targetFile
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                targetFile.outputStream().use { output ->
+                    val buffer = ByteArray(65536)
+                    while (true) {
+                        checkActive()
+                        val size = input.read(buffer)
+                        if (size < 0) break
+                        output.write(buffer, 0, size)
+                    }
+                }
+            } ?: return null
+            if (targetFile.length() <= 0L) return null
+            pending = null
+            ReaderFileImportResult(
+                path = targetFile.absolutePath,
+                displayName = displayName,
+                storage = storage
+            )
+        } finally {
+            pending?.delete()
+        }
+    }
+
     fun importBookFromUriDetailed(context: Context, uri: Uri): BookImportResult {
+        var pending: File? = null
         return try {
             val cr = context.contentResolver
             val displayName = queryDisplayName(context, uri) ?: "book.bin"
             val ext = displayName.substringAfterLast('.', "").lowercase(Locale.getDefault())
             val destDir = File(context.filesDir, "imported_books").apply { mkdirs() }
-            val destFile = File(destDir, "${UUID.randomUUID()}_$displayName")
+            val safeName = displayName.substringAfterLast('/').substringAfterLast('\\')
+            val destFile = File(destDir, "${UUID.randomUUID()}_$safeName")
+            pending = destFile
             cr.openInputStream(uri)?.use { input ->
                 FileOutputStream(destFile).use { output -> input.copyTo(output) }
             } ?: return BookImportResult(
@@ -752,6 +831,7 @@ class WorkRepository(val context: Context) {
                 "epub" -> BookFormatImporter.fromEpub(destFile)
                 "pdf" -> BookFormatImporter.fromPdf(destFile)
                 "zip" -> previewFromZipArchive(destFile)
+                "cbz", "txt", "md", "markdown", "htm", "html" -> null
                 else -> {
                     val magic = ByteArray(4)
                     destFile.inputStream().use { it.read(magic) }
@@ -765,6 +845,30 @@ class WorkRepository(val context: Context) {
                 }
             }
 
+            val format = when {
+                ext in readerExtensions && ext != "zip" -> ext
+                else -> {
+                    val magic = ByteArray(4)
+                    destFile.inputStream().use { it.read(magic) }
+                    when {
+                        magic.decodeToString() == "%PDF" -> "pdf"
+                        magic[0] == 0x50.toByte() && magic[1] == 0x4B.toByte() -> ZipFile(destFile).use { zip ->
+                            when {
+                                zip.getEntry("META-INF/container.xml") != null -> "epub"
+                                zip.entries().asSequence().any { it.name.endsWith(".fb2", true) } -> "zip"
+                                zip.entries().asSequence().any { isImageName(it.name) } -> "cbz"
+                                else -> error(context.getString(R.string.reader_format_unsupported))
+                            }
+                        }
+                        preview != null -> "fb2"
+                        else -> error(context.getString(R.string.reader_format_unsupported))
+                    }
+                }
+            }
+            val readerFile = if (format == ext) destFile else File(destDir, "${destFile.name}.$format").also {
+                check(destFile.renameTo(it))
+                pending = it
+            }
             val fallbackTitle = displayName.substringBeforeLast('.', displayName)
             val title = preview?.title?.takeIf { it.isNotBlank() } ?: fallbackTitle
             val description = preview?.description?.takeIf { it.isNotBlank() } ?: ""
@@ -774,11 +878,13 @@ class WorkRepository(val context: Context) {
                 title = title,
                 description = description,
                 author = preview?.author,
-                type = WorkType.BOOK,
+                type = if (format == "cbz") WorkType.MANGA else WorkType.BOOK,
                 status = WorkStatus.IN_PLANS,
-                link = destFile.absolutePath
+                readerFilePath = readerFile.absolutePath,
+                readerStorage = ReaderStorage.INTERNAL
             )
             if (saveWork(work, recordActivity = false)) {
+                pending = null
                 BookImportResult(work = work)
             } else {
                 BookImportResult(
@@ -790,6 +896,8 @@ class WorkRepository(val context: Context) {
             BookImportResult(
                 errorMessage = e.message ?: context.getString(R.string.import_error_import_failed)
             )
+        } finally {
+            pending?.delete()
         }
     }
 
@@ -905,7 +1013,7 @@ class WorkRepository(val context: Context) {
                 try {
                     val text = file.readText()
                     val work = parseMarkdownContent(text) ?: return@forEach
-                    val hints = parseExportCoverHints(text)
+                    val hints = parseExportHints(text)
                     val exportBase = hints.exportBase ?: file.name.substringBeforeLast('.')
                     val importedCoverPaths = importCoversFromFiles(
                         context = context,
@@ -915,11 +1023,11 @@ class WorkRepository(val context: Context) {
                         workId = work.id,
                     )
                     val workToSave = applyImportedCovers(work, importedCoverPaths)
-                    if (saveWork(workToSave, preserveUpdatedAt = true, recordActivity = false)) {
+                    if (saveBackup(workToSave, hints) { name -> File(file.parentFile, name).inputStream() }) {
                         imported++
                     }
-                } catch (_: Exception) {
-                    // ignore bad file and continue
+                } catch (error: Exception) {
+                    android.util.Log.w("WorkRepository", "Cannot restore ${file.name}", error)
                 }
             }
             exportDirs.forEach { exportDir ->
@@ -981,13 +1089,14 @@ class WorkRepository(val context: Context) {
             .filter { it.isNotEmpty() }
     }
 
-    private fun parseExportCoverHints(content: String): ExportCoverHints {
+    private fun parseExportHints(content: String): ExportHints {
         val frontMatterRegex = Regex("---\\s*\\n([\\s\\S]*?)\\n---")
-        val match = frontMatterRegex.find(content) ?: return ExportCoverHints()
+        val match = frontMatterRegex.find(content) ?: return ExportHints()
         val properties = parseFrontMatterProperties(match.groupValues[1])
-        return ExportCoverHints(
+        return ExportHints(
             exportBase = properties["exportBase"],
             exportCoverNames = decodeList(properties["exportCovers"]),
+            readerAttachment = properties["readerAttachment"],
         )
     }
 
@@ -1245,70 +1354,49 @@ class WorkRepository(val context: Context) {
         return try {
             val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
             val exportDir = File(downloadsDir, "MyLibrary")
-            if (!exportDir.exists()) {
-                exportDir.mkdirs()
-            }
-
-            // Folder names come from the app language, so the backup is readable
-            // in the same language the user sees in the UI.
-            val typeDirs = WorkType.values().associateWith { File(exportDir, folders.forType(it)) }
-            val coverDirs = WorkType.values().associateWith { File(exportDir, folders.coversForType(it)) }
-
-            (typeDirs.values + coverDirs.values).forEach { dir ->
-                if (!dir.exists()) {
-                    dir.mkdirs()
-                }
-            }
-            coverDirs.values.forEach { coverDir ->
-                File(coverDir, ".nomedia").takeIf { it.exists() }?.delete()
-            }
-            val rootNoMedia = File(exportDir, ".nomedia")
-            if (!rootNoMedia.exists()) {
-                rootNoMedia.writeText("")
-            }
-
-            val usedExportNames = mutableSetOf<String>()
-            val works = getAllWorks()
-            works.forEach { work ->
-                    val targetDir = typeDirs.getValue(work.type)
-
-                    val base = uniqueExportBase(work.title, work.id, usedExportNames)
-                    val destFile = File(targetDir, "$base.md")
-
-                    val coverTargetDir = coverDirs.getValue(work.type)
-                    val exportedCoverNames = mutableListOf<String>()
-                    work.allCoverPaths().forEachIndexed { index, coverPath ->
-                        val coverFile = File(coverPath)
-                        if (!coverFile.exists()) return@forEachIndexed
-                        val coverExt = coverFile.extension.ifBlank { "jpg" }
-                        val coverFileName = "${exportCoverBaseName(base, index)}.$coverExt"
-                        val coverDestFile = File(coverTargetDir, coverFileName)
-                        FileInputStream(coverFile).use { input ->
-                            FileOutputStream(coverDestFile).use { output ->
-                                input.copyTo(output)
-                            }
-                        }
-                        exportedCoverNames += coverFileName
-                    }
-
-                    val exportMarkdown = workToMarkdown(
-                        work = work,
-                        exportHints = ExportCoverHints(
-                            exportBase = base,
-                            exportCoverNames = exportedCoverNames,
-                        ),
-                    )
-                    destFile.writeText(exportMarkdown)
-            }
-
-            val statsFile = File(exportDir, ActivityDeltaLog.EXPORT_FILENAME)
-            activityDeltaLog.exportToFile(statsFile, statsTexts, statsLocale)
-
+            val destination = LocalBackupDirectory(exportDir)
+            if (destination.existing(".nomedia") == null) destination.write(".nomedia") {}
+            writeBackup(destination, folders, statsTexts, statsLocale)
             exportDir.absolutePath
         } catch (e: Exception) {
-            e.printStackTrace()
+            android.util.Log.w("WorkRepository", "Cannot export to Downloads", e)
             null
         }
+    }
+
+    fun exportWorksToTree(tree: Uri, folders: ExportFolders, texts: StatsExportTexts, locale: Locale): String {
+        val root = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        val name = "MyLibrary-${System.currentTimeMillis()}"
+        val destination = TreeBackupDirectory(context.contentResolver, root).child(name)
+        writeBackup(destination, folders, texts, locale)
+        return name
+    }
+
+    private fun writeBackup(
+        directory: BackupDirectory, folders: ExportFolders, texts: StatsExportTexts, locale: Locale
+    ) {
+        val typeDirs = WorkType.values().associateWith { directory.child(folders.forType(it)) }
+        val coverDirs = WorkType.values().associateWith { directory.child(folders.coversForType(it)) }
+        val used = java.util.TreeSet<String>(String.CASE_INSENSITIVE_ORDER)
+        for (work in getAllWorks()) {
+            val target = typeDirs.getValue(work.type)
+            val base = uniqueExportBase(work.title, work.id, used)
+            val attachment = readerBackup.export(work, target)
+            val covers = work.allCoverPaths().mapIndexedNotNull { index, path ->
+                val source = File(path)
+                if (!source.isFile) return@mapIndexedNotNull null
+                val ext = source.extension.ifBlank { "jpg" }
+                val name = "${exportCoverBaseName(base, index)}.$ext"
+                coverDirs.getValue(work.type).write(name) { output ->
+                    source.inputStream().use { it.copyTo(output) }
+                }
+                name
+            }
+            val markdown = workToMarkdown(work, ExportHints(base, covers, attachment))
+            target.write("$base.md") { it.write(markdown.toByteArray()) }
+        }
+        val stats = ActivityStatisticsFormat.buildExportText(activityDeltaLog.loadEvents(), texts, locale)
+        directory.write(ActivityDeltaLog.EXPORT_FILENAME) { it.write(stats.toByteArray()) }
     }
 
     fun getWorksDirectoryPath(): String {

@@ -4,6 +4,7 @@ import com.rn.library.data.AnimeSeason
 import com.rn.library.data.MangaType
 import com.rn.library.data.WorkType
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -11,7 +12,7 @@ import java.net.URL
 
 object AniListClient {
     private const val GRAPHQL_URL = "https://graphql.anilist.co"
-    private const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+    private const val USER_AGENT = "MyLibrary/4.0 (Android)"
 
     fun isAniListUrl(url: String): Boolean {
         return url.contains("anilist.co/anime/", ignoreCase = true) ||
@@ -28,7 +29,8 @@ object AniListClient {
 
     suspend fun search(
         query: String,
-        filter: ShikimoriFilterType = ShikimoriFilterType.ALL
+        filter: ShikimoriFilterType = ShikimoriFilterType.ALL,
+        forMal: Boolean = false
     ): Result<List<ShikimoriSearchResult>> = withContext(Dispatchers.IO) {
         try {
             val mediaType = when (filter) {
@@ -38,11 +40,13 @@ object AniListClient {
             }
 
             val typeFilterStr = if (mediaType != null) ", type: $mediaType" else ""
+            val formatFilterStr = if (filter == ShikimoriFilterType.RANOBE) ", format: NOVEL" else ""
             val gqlQuery = """
                 query (${'$'}search: String) {
                   Page(page: 1, perPage: 15) {
-                    media(search: ${'$'}search$typeFilterStr) {
+                    media(search: ${'$'}search$typeFilterStr$formatFilterStr) {
                       id
+                      idMal
                       type
                       format
                       title {
@@ -71,7 +75,7 @@ object AniListClient {
                 put("variables", variables)
             }
 
-            val json = postJson(GRAPHQL_URL, body.toString())
+            val json = postJson(GRAPHQL_URL, body.toString(), forMal)
                 ?: return@withContext Result.failure(Exception("Пустой ответ от AniList"))
 
             val data = json.optJSONObject("data")
@@ -81,9 +85,12 @@ object AniListClient {
             val list = mutableListOf<ShikimoriSearchResult>()
             for (i in 0 until mediaList.length()) {
                 val item = mediaList.optJSONObject(i) ?: continue
-                val id = item.optLong("id")
+                val id = item.optLong(if (forMal) "idMal" else "id")
+                if (id <= 0L) continue
                 val itemType = item.optString("type")
                 val format = item.optString("format")
+                if (filter == ShikimoriFilterType.RANOBE && !format.equals("NOVEL", true)) continue
+                if (filter == ShikimoriFilterType.MANGA && format.equals("NOVEL", true)) continue
 
                 val titleObj = item.optJSONObject("title")
                 val romaji = titleObj?.optString("romaji").orEmpty()
@@ -127,23 +134,28 @@ object AniListClient {
                         volumes = vols,
                         targetType = targetType,
                         endpoint = endpoint,
-                        url = "https://anilist.co/$endpoint/$id",
-                        source = MediaSource.ANILIST,
+                        url = if (forMal) "https://myanimelist.net/$endpoint/$id" else "https://anilist.co/$endpoint/$id",
+                        source = if (forMal) MediaSource.MYANIMELIST else MediaSource.ANILIST,
                         stringId = id.toString()
                     )
                 )
             }
             Result.success(list)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
-    suspend fun fetchDetails(id: Int): Result<ParsedWorkMetadata> = withContext(Dispatchers.IO) {
+    suspend fun fetchDetails(id: Int, malEndpoint: String? = null): Result<ParsedWorkMetadata> = withContext(Dispatchers.IO) {
         try {
+            val mediaArguments = if (malEndpoint != null) {
+                "idMal: ${'$'}id, type: ${if (malEndpoint == "anime") "ANIME" else "MANGA"}"
+            } else "id: ${'$'}id"
             val gqlQuery = """
                 query (${'$'}id: Int) {
-                  Media(id: ${'$'}id) {
+                  Media($mediaArguments) {
                     id
                     type
                     format
@@ -192,7 +204,7 @@ object AniListClient {
                 put("variables", variables)
             }
 
-            val json = postJson(GRAPHQL_URL, body.toString())
+            val json = postJson(GRAPHQL_URL, body.toString(), malEndpoint != null)
                 ?: return@withContext Result.failure(Exception("AniList не вернул данные"))
 
             val media = json.optJSONObject("data")?.optJSONObject("Media")
@@ -291,8 +303,9 @@ object AniListClient {
                 }
             }
 
-            val siteUrl = media.optString("siteUrl").takeIf { it.isNotBlank() }
-                ?: "https://anilist.co/${if (isAnime) "anime" else "manga"}/$id"
+            val siteUrl = if (malEndpoint != null) "https://myanimelist.net/$malEndpoint/$id"
+                else media.optString("siteUrl").takeIf { it.isNotBlank() }
+                    ?: "https://anilist.co/${if (isAnime) "anime" else "manga"}/$id"
 
             Result.success(
                 ParsedWorkMetadata(
@@ -312,9 +325,11 @@ object AniListClient {
                     genres = ParserUtils.normalizeChips(genres),
                     tags = ParserUtils.normalizeChips(tags),
                     link = siteUrl,
-                    source = MediaSource.ANILIST
+                    source = if (malEndpoint != null) MediaSource.MYANIMELIST else MediaSource.ANILIST
                 )
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -326,7 +341,13 @@ object AniListClient {
         return ParserUtils.cleanDescription(withoutSpoilers)
     }
 
-    private fun postJson(urlString: String, jsonBody: String): JSONObject? {
+    private suspend fun postJson(urlString: String, jsonBody: String, forMal: Boolean): JSONObject? {
+        if (forMal) {
+            val text = CatalogHttp.fetch(urlString, USER_AGENT, jsonBody = jsonBody) ?: return null
+            return JSONObject(text).also { response ->
+                if (response.has("errors")) throw IllegalStateException(response.getJSONArray("errors").toString())
+            }
+        }
         val url = URL(urlString)
         val conn = url.openConnection() as HttpURLConnection
         return try {
@@ -334,19 +355,20 @@ object AniListClient {
             conn.setRequestProperty("User-Agent", USER_AGENT)
             conn.setRequestProperty("Content-Type", "application/json")
             conn.setRequestProperty("Accept", "application/json")
-            conn.setRequestProperty("Origin", "https://anilist.co")
-            conn.setRequestProperty("Referer", "https://anilist.co/")
             conn.connectTimeout = 12000
             conn.readTimeout = 15000
             conn.doOutput = true
 
             conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
 
-            if (conn.responseCode !in 200..299) return null
+            if (conn.responseCode !in 200..299) {
+                val message = conn.errorStream?.bufferedReader()?.use { it.readText().take(400) }.orEmpty()
+                throw IllegalStateException("AniList HTTP ${conn.responseCode}: $message")
+            }
             val respText = conn.inputStream.bufferedReader().use { it.readText() }
-            JSONObject(respText)
-        } catch (e: Exception) {
-            null
+            JSONObject(respText).also { response ->
+                if (response.has("errors")) throw IllegalStateException(response.getJSONArray("errors").toString())
+            }
         } finally {
             conn.disconnect()
         }
